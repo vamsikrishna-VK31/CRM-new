@@ -1,0 +1,21 @@
+package com.crmnew.contacts;
+import jakarta.validation.constraints.*;
+import java.time.LocalDate;
+import java.util.Objects;
+import org.springframework.data.domain.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+@Service
+public class ContactService {
+ public record Input(@NotBlank @Size(max=180) String name,@Size(max=255) String company,@Email @Size(max=255) String email,@Size(max=255) String phone,@Size(max=255) String source,@Size(max=255) String priority,@Size(max=255) String assignee,@Size(max=255) String gstNumber,@Size(max=255) String address,@Size(max=255) String segment,@Min(1) @Max(5) Integer rating,Contact.Stage stage,@Size(max=4000) String notes,LocalDate followUp,Long version){}
+ private final ContactRepository repo;
+ public ContactService(ContactRepository repo){this.repo=repo;}
+ public Page<Contact> list(Contact.Kind kind,int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return repo.findByKind(kind,PageRequest.of(page,size,Sort.by("id").descending()));}
+ public Contact get(Contact.Kind kind,long id){return repo.findByIdAndKind(id,kind).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
+ @Transactional public Contact create(Contact.Kind kind,Input input){Contact c=new Contact();c.kind=kind;apply(c,input);return repo.saveAndFlush(c);}
+ @Transactional public Contact update(Contact.Kind kind,long id,Input input){Contact c=get(kind,id);if(!Objects.equals(c.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Record changed; reload before editing");apply(c,input);return repo.saveAndFlush(c);}
+ @Transactional public void delete(Contact.Kind kind,long id){repo.delete(get(kind,id));}
+ private void apply(Contact c,Input i){c.name=i.name().trim();c.company=i.company();c.email=i.email();c.phone=i.phone();c.source=i.source();c.priority=i.priority();c.assignee=i.assignee();c.gstNumber=i.gstNumber();c.address=i.address();c.segment=i.segment();c.rating=i.rating();c.notes=i.notes();c.followUp=i.followUp();c.stage=c.kind==Contact.Kind.LEAD?(i.stage()==null?Contact.Stage.NEW:i.stage()):null;}
+}
