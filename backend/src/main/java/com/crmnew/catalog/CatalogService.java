@@ -1,0 +1,35 @@
+package com.crmnew.catalog;
+import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.data.domain.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+@Service
+public class CatalogService {
+ public record ProductInput(@NotBlank @Size(max=80) String sku,@NotBlank @Size(max=180) String name,@Size(max=80) String barcode,@Size(max=255) String category,@Size(max=255) String brand,@Size(max=255) String imageUrl,@NotNull @DecimalMin("0") @Digits(integer=17,fraction=2) BigDecimal unitPrice,@NotNull @DecimalMin("0") @Digits(integer=17,fraction=2) BigDecimal unitCost,@NotNull @DecimalMin("0") @DecimalMax("100") @Digits(integer=3,fraction=2) BigDecimal taxRate,@Min(0) long reorderLevel,boolean active,Long version){}
+ public record StockInput(@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity,@NotNull Direction direction,@NotBlank @Size(max=180) String reference){}
+ public record TransferInput(@NotNull Long productId,@NotBlank @Size(max=80) String fromWarehouse,@NotBlank @Size(max=80) String toWarehouse,@Min(1) @Max(1000000000) long quantity,@NotBlank @Size(max=180) String reference){}
+ public enum Direction {IN,OUT}
+ public record ProductView(Long id,Long version,String sku,String name,String barcode,String category,String brand,String imageUrl,BigDecimal unitPrice,BigDecimal unitCost,BigDecimal taxRate,long reorderLevel,boolean active,long stockQuantity,String stockStatus){}
+ private final ProductRepository products; private final StockMovementRepository movements;
+ public CatalogService(ProductRepository products,StockMovementRepository movements){this.products=products;this.movements=movements;}
+ private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
+ private Product get(long id){return products.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
+ private Product lock(long id){return products.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
+ private ProductView view(Product p){long stock=movements.total(p.id);return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK");}
+ @Transactional(readOnly=true) public Page<ProductView> list(int page,int size){return products.findAll(page(page,size)).map(this::view);}
+ @Transactional(readOnly=true) public ProductView detail(long id){return view(get(id));}
+ @Transactional public ProductView create(ProductInput input){Product p=new Product();apply(p,input);return view(products.saveAndFlush(p));}
+ @Transactional public ProductView update(long id,ProductInput input){Product p=lock(id);if(!Objects.equals(p.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Stale product");apply(p,input);return view(products.saveAndFlush(p));}
+ private void apply(Product p,ProductInput i){p.sku=i.sku().trim();p.name=i.name().trim();p.barcode=i.barcode()==null||i.barcode().isBlank()?null:i.barcode().trim();p.category=i.category();p.brand=i.brand();p.imageUrl=i.imageUrl();p.unitPrice=i.unitPrice();p.unitCost=i.unitCost();p.taxRate=i.taxRate();p.reorderLevel=i.reorderLevel();p.active=i.active();}
+ private String warehouse(String s){return s.trim().toUpperCase(Locale.ROOT);}
+ private StockMovement append(long id,String wh,long quantity,String reference,String actor){StockMovement m=new StockMovement();m.productId=id;m.warehouse=wh;m.quantity=quantity;m.reference=reference;m.recordedAt=Instant.now();m.recordedBy=actor;return movements.save(m);}
+ private void checkBalance(long id,String wh,long quantity){if(movements.balance(id,wh)<quantity)throw new ResponseStatusException(HttpStatus.CONFLICT,"Insufficient stock");}
+ @Transactional public StockMovement move(StockInput i,String actor){Product p=lock(i.productId());if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");String wh=warehouse(i.warehouse());long qty=i.quantity();if(qty<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);if(i.direction()==Direction.OUT){checkBalance(p.id,wh,qty);qty=-qty;}return append(p.id,wh,qty,i.reference(),actor);}
+ @Transactional public List<StockMovement> transfer(TransferInput i,String actor){Product p=lock(i.productId());if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT);String from=warehouse(i.fromWarehouse()),to=warehouse(i.toWarehouse());if(from.equals(to)||i.quantity()<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);checkBalance(p.id,from,i.quantity());return List.of(append(p.id,from,-i.quantity(),i.reference(),actor),append(p.id,to,i.quantity(),i.reference(),actor));}
+ @Transactional(readOnly=true) public Page<StockMovement> history(Long productId,int page,int size){return productId==null?movements.findAll(page(page,size)):movements.findByProductId(productId,page(page,size));}
+}
