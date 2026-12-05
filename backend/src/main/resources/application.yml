@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/crmdb
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  h2:
+    console:
+      enabled: false
+crm:
+  jwt-secret: ${CRM_JWT_SECRET}
+  admin-password: ${CRM_ADMIN_PASSWORD}
+server:
+  error:
+    include-message: never
