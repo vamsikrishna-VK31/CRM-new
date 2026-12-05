@@ -1,0 +1,46 @@
+import {Component, inject, input, signal, OnInit} from '@angular/core';
+import {HttpClient,HttpHeaders} from '@angular/common/http';
+import {FormsModule} from '@angular/forms';
+import {MatButtonModule} from '@angular/material/button';
+type Product={id?:number;version?:number;sku:string;name:string;barcode:string;category:string;brand:string;imageUrl:string;unitPrice:number;unitCost:number;taxRate:number;reorderLevel:number;active:boolean;stockQuantity?:number;stockStatus?:string};
+type Movement={id:number;productId:number;warehouse:string;quantity:number;reference:string;recordedAt:string;recordedBy:string};
+type Page<T>={content:T[];totalElements:number};
+@Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule],template:`
+<article class="panel">
+<div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small></div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else{<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
+@if(error()){<p class="error alert" role="alert">{{error()}}</p>}
+@if(loading()){<div class="empty">Loading records…</div>}@else if(total()===0){<div class="empty">No records available.</div>}@else{
+<div class="table-scroll">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.unitPrice}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td><button mat-button (click)="openProduct(p)">Edit</button></td></tr>}</tbody></table>}</div>}
+<div class="pager"><button mat-button [disabled]="page()===0||loading()||busy()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()||busy()" (click)="move(1)">Next</button></div>
+</article>
+@if(mode()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Catalog editor"><div class="table-toolbar"><h2>{{mode()==='product'?'Product details':mode()==='transfer'?'Warehouse transfer':'Stock movement'}}</h2><button mat-button (click)="close()" [disabled]="busy()">Close</button></div>
+<form (ngSubmit)="save()"><div class="fields">
+@if(mode()==='product'){
+<label>SKU<input name="sku" [(ngModel)]="draft.sku" required maxlength="80"></label><label>Name<input name="name" [(ngModel)]="draft.name" required maxlength="180"></label><label>Barcode<input name="barcode" [(ngModel)]="draft.barcode" maxlength="80"></label><label>Category<input name="category" [(ngModel)]="draft.category"></label><label>Brand<input name="brand" [(ngModel)]="draft.brand"></label><label>Image URL<input name="imageUrl" [(ngModel)]="draft.imageUrl"></label><label>Unit price<input name="unitPrice" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitPrice"></label><label>Unit cost<input name="unitCost" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitCost"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required [(ngModel)]="draft.taxRate"></label><label>Reorder level<input name="reorderLevel" type="number" min="0" step="1" required [(ngModel)]="draft.reorderLevel"></label><label>Active<input name="active" type="checkbox" [(ngModel)]="draft.active"></label>
+}@else{
+<label>Product ID<input name="productId" type="number" min="1" step="1" required [(ngModel)]="stock.productId"></label><label>Quantity<input name="quantity" type="number" min="1" max="1000000000" step="1" required [(ngModel)]="stock.quantity"></label>
+@if(mode()==='transfer'){<label>From warehouse<input name="from" required maxlength="80" [(ngModel)]="stock.fromWarehouse"></label><label>To warehouse<input name="to" required maxlength="80" [(ngModel)]="stock.toWarehouse"></label>}@else{<label>Warehouse<input name="warehouse" required maxlength="80" [(ngModel)]="stock.warehouse"></label><label>Direction<select name="direction" [(ngModel)]="stock.direction"><option value="IN">Stock in</option><option value="OUT">Stock out</option></select></label>}
+<label>Reference<input name="reference" required maxlength="180" [(ngModel)]="stock.reference"></label>
+}</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" (click)="close()" [disabled]="busy()">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Save'}}</button></div></form></section></div>}
+`})
+export class CatalogComponent implements OnInit {
+ token=input.required<string>();inventory=input(false);
+ private http=inject(HttpClient);
+ products=signal<Product[]>([]);movements=signal<Movement[]>([]);page=signal(0);total=signal(0);loading=signal(false);busy=signal(false);error=signal('');mode=signal<''|'product'|'movement'|'transfer'>('');
+ draft=this.blank();stock=this.blankStock();
+ private blank():Product{return {sku:'',name:'',barcode:'',category:'',brand:'',imageUrl:'',unitPrice:0,unitCost:0,taxRate:0,reorderLevel:0,active:true}}
+ private blankStock(){return {productId:0,quantity:1,warehouse:'',fromWarehouse:'',toWarehouse:'',direction:'IN',reference:''}}
+ private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token()})}
+ ngOnInit(){this.load()}
+ load(){this.loading.set(true);this.error.set('');const url='/api/'+(this.inventory()?'inventory':'products')+'?page='+this.page()+'&size=25';this.http.get<Page<Product|Movement>>(url,{headers:this.headers()}).subscribe({next:r=>{if(this.inventory())this.movements.set(r.content as Movement[]);else this.products.set(r.content as Product[]);this.total.set(r.totalElements);this.loading.set(false)},error:()=>{this.loading.set(false);this.error.set('Unable to load records.')}})}
+ move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
+ openProduct(p?:Product){this.draft=p?{...p}:this.blank();this.error.set('');this.mode.set('product')}
+ openMovement(transfer:boolean){this.stock=this.blankStock();this.error.set('');this.mode.set(transfer?'transfer':'movement')}
+ close(){if(!this.busy()){this.mode.set('');this.error.set('')}}
+ save(){if(this.busy())return;this.busy.set(true);this.error.set('');const options={headers:this.headers()};let request;
+ if(this.mode()==='product'){const {stockQuantity,stockStatus,id,...body}=this.draft;request=id?this.http.put('/api/products/'+id,body,options):this.http.post('/api/products',body,options)}
+ else if(this.mode()==='transfer'){const {productId,quantity,fromWarehouse,toWarehouse,reference}=this.stock;request=this.http.post('/api/inventory/transfers',{productId,quantity,fromWarehouse,toWarehouse,reference},options)}
+ else {const {productId,quantity,warehouse,direction,reference}=this.stock;request=this.http.post('/api/inventory/movements',{productId,quantity,warehouse,direction,reference},options)}
+ request.subscribe({next:()=>{this.busy.set(false);this.mode.set('');this.page.set(0);this.load()},error:e=>{this.busy.set(false);this.error.set(e.status===409?'Conflict: check stock, product version or active status.':'Unable to save. Check the entered values.')}})
+ }
+}
