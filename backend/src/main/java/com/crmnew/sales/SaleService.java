@@ -1,0 +1,39 @@
+package com.crmnew.sales;
+import com.crmnew.catalog.*;
+import com.crmnew.contacts.*;
+import jakarta.validation.constraints.*;
+import java.math.*;
+import java.time.Instant;
+import java.util.Locale;
+import org.springframework.data.domain.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+@Service
+public class SaleService {
+ public record SaleInput(@NotBlank @Size(max=80) String reference,@NotNull Long customerId,@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity){}
+ public record PaymentInput(@NotBlank @Size(max=80) String reference,@NotNull @DecimalMin("0.01") @Digits(integer=17,fraction=2) BigDecimal amount,@NotNull Payment.Method method){}
+ private final SaleRepository sales; private final PaymentRepository payments; private final ProductRepository products; private final ContactRepository contacts; private final CatalogService catalog;
+ public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;}
+ private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
+ private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
+ @Transactional public Sale post(SaleInput i,String actor){
+ if(i.quantity()<1||i.quantity()>1000000000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+ contacts.findByIdAndKind(i.customerId(),Contact.Kind.CUSTOMER).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found"));
+ Product p=products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found"));
+ if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
+ Sale s=new Sale();s.reference=i.reference().trim();s.customerId=i.customerId();s.productId=p.id;s.warehouse=i.warehouse().trim().toUpperCase(Locale.ROOT);s.quantity=i.quantity();s.unitPrice=p.unitPrice;s.unitCost=p.unitCost;s.subtotal=money(p.unitPrice.multiply(BigDecimal.valueOf(i.quantity())));s.tax=money(s.subtotal.multiply(p.taxRate).movePointLeft(2));s.total=money(s.subtotal.add(s.tax));s.paid=BigDecimal.ZERO.setScale(2);s.postedAt=Instant.now();s.postedBy=actor;
+ sales.saveAndFlush(s);
+ catalog.move(new CatalogService.StockInput(p.id,s.warehouse,s.quantity,CatalogService.Direction.OUT,"SALE:"+s.id),actor);
+ return s;
+ }
+ @Transactional public Payment pay(long id,PaymentInput i,String actor){
+ Sale s=sales.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+ if(i.amount()==null||i.amount().signum()<=0||i.amount().scale()>2||i.amount().compareTo(s.total.subtract(s.paid))>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Invalid payment or exceeds outstanding balance");
+ Payment p=new Payment();p.reference=i.reference().trim();p.saleId=id;p.amount=money(i.amount());p.method=i.method();p.recordedAt=Instant.now();p.recordedBy=actor;
+ payments.saveAndFlush(p);s.paid=money(s.paid.add(p.amount));sales.saveAndFlush(s);return p;
+ }
+ @Transactional(readOnly=true) public Page<Sale> list(int page,int size){return sales.findAll(page(page,size));}
+ @Transactional(readOnly=true) public Page<Payment> payments(Long id,int page,int size){return id==null?payments.findAll(page(page,size)):payments.findBySaleId(id,page(page,size));}
+}
