@@ -225,6 +225,56 @@ class SalesOrderWorkflowTest {
         }
     }
 
+    @Test
+    void closesOnlyUnshippedUnitsAndPreservesPostedShipmentAndInvoice(){
+        var f=fixture();
+        var p=products.findById(f.first.id).orElseThrow();
+        p.taxRate=new BigDecimal("18.00"); products.saveAndFlush(p);
+        stock(p,f.warehouse,5);
+        var quote=service.quote(new SalesOrderService.QuoteRequest(f.customer.id,f.warehouse,List.of(
+                new SalesOrderService.Items(p.id,3,new BigDecimal("10.00")),
+                new SalesOrderService.Items(f.second.id,1))),"editor");
+        long id=quote.order().id(); long line=quote.lines().getFirst().id();
+        ordered(id);
+        var orderedVersion=service.get(id).order().version();
+        expects(409,()->service.closeRemainder(id,new SalesOrderService.CloseInput(orderedVersion,"No remaining demand"),
+                "manager",AccountRole.MANAGER));
+        var shipmentRequest=new SalesOrderService.ShipmentInput("FIRST",List.of(new SalesOrderService.ShipLine(line,1)),null);
+        var shipment=service.ship(id,shipmentRequest,"sales");
+        long sale=shipment.lines().getFirst().saleId();
+        var invoice=invoiceService.issue(new InvoiceService.IssueRequest(sale,null),"accountant");
+        var reviewed=service.get(id).order().version();
+        var request=new SalesOrderService.CloseInput(reviewed,"  No remaining demand  ");
+        expects(403,()->service.closeRemainder(id,request,"sales",AccountRole.SALES_EXECUTIVE));
+        expects(400,()->service.closeRemainder(id,new SalesOrderService.CloseInput(reviewed,"  "),"manager",AccountRole.MANAGER));
+        expects(409,()->service.closeRemainder(id,new SalesOrderService.CloseInput(orderedVersion,"No remaining demand"),"manager",AccountRole.MANAGER));
+        var closed=service.closeRemainder(id,request,"manager",AccountRole.MANAGER);
+        assertThat(closed.order().state()).isEqualTo(State.SHORT_CLOSED);
+        assertThat(closed.order().version()).isGreaterThan(reviewed);
+        assertThat(service.closeRemainder(id,new SalesOrderService.CloseInput(reviewed,"No remaining demand"),
+                "manager",AccountRole.MANAGER)).isEqualTo(closed);
+        expects(409,()->service.closeRemainder(id,new SalesOrderService.CloseInput(reviewed,"Different reason"),"manager",AccountRole.MANAGER));
+        expects(409,()->service.ship(id,new SalesOrderService.ShipmentInput("SECOND",shipmentRequest.lines(),null),"sales"));
+        expects(409,()->service.transition(id,Action.CANCEL,"manager"));
+        expects(409,()->service.transition(id,Action.DELIVER,"manager"));
+        assertThat(service.ship(id,shipmentRequest,"sales")).isEqualTo(shipment);
+        var history=service.shipmentHistory(id,0,10);
+        assertThat(history.content()).containsExactly(shipment);
+        assertThat(history.progress()).containsExactly(new SalesOrderService.ShipmentProgress(line,1,0,2),
+                new SalesOrderService.ShipmentProgress(quote.lines().getLast().id(),0,0,1));
+        assertThat(history.closure().closedBy()).isEqualTo("manager");
+        assertThat(history.closure().reviewedVersion()).isEqualTo(reviewed);
+        assertThat(history.closure().reason()).isEqualTo("No remaining demand");
+        var remainder=history.closure().lines().getFirst();
+        assertThat(remainder.discount().add(shipment.lines().getFirst().discount())).isEqualByComparingTo("10.00");
+        assertThat(remainder.tax().add(shipment.lines().getFirst().tax())).isEqualByComparingTo("52.20");
+        assertThat(remainder.total().add(history.closure().lines().getLast().total()).add(shipment.lines().getFirst().total()))
+                .isEqualByComparingTo(closed.order().total());
+        assertThat(sales.count()).isEqualTo(f.initialSales+1);
+        assertThat(moves.balance(p.id,f.warehouse)).isEqualTo(4L);
+        assertThat(invoiceService.get(invoice.id())).isEqualTo(invoice);
+    }
+
     private void expects(int status,org.assertj.core.api.ThrowableAssert.ThrowingCallable action){
         assertThatThrownBy(action).isInstanceOfSatisfying(ResponseStatusException.class,
                 e->assertThat(e.getStatusCode().value()).isEqualTo(status));

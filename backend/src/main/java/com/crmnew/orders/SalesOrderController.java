@@ -82,6 +82,11 @@ public class SalesOrderController {
             @Valid @RequestBody SalesOrderService.ShipmentInput input,Principal user){
         return service.ship(id,input,user.getName());
     }
+    @PostMapping("/{id}/close-remainder")
+    public SalesOrderService.OrderDetail closeRemainder(@PathVariable long id,
+            @Valid @RequestBody SalesOrderService.CloseInput input,Authentication user){
+        return service.closeRemainder(id,input,user.getName(),role(user));
+    }
     @PostMapping("/{id}/deliver")
     public SalesOrderService.OrderDetail deliver(@PathVariable long id,
             @Valid @RequestBody(required=false) SalesOrderService.DeliveryRequest request,Principal user){

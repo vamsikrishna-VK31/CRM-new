@@ -7,7 +7,7 @@ import java.time.Instant;
 @Entity
 @Table(name = "crm_order")
 public class SalesOrder {
-    public enum State { QUOTATION, APPROVED, ORDERED, PARTIAL, DELIVERED, CANCELLED }
+    public enum State { QUOTATION, APPROVED, ORDERED, PARTIAL, DELIVERED, SHORT_CLOSED, CANCELLED }
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
     @Version Long version;
     @org.hibernate.annotations.ColumnDefault("1")

@@ -90,6 +90,9 @@ SELECT 'quote approval evidence', count(*), coalesce(sum(approved_total),0) FROM
 SELECT 'customer shipments', count(*), 0 FROM public.crm_sales_shipment;
 SELECT 'customer shipment units', count(*), coalesce(sum(quantity),0) FROM public.crm_sales_shipment_line;
 SELECT 'customer shipment total', count(*), coalesce(sum(subtotal+tax),0) FROM public.crm_sales_shipment_line;
+SELECT 'closed order remainders', count(*), 0 FROM public.crm_order_remainder_close;
+SELECT 'closed remainder units', count(*), coalesce(sum(quantity),0) FROM public.crm_order_remainder_close_line;
+SELECT 'unbilled remainder total', count(*), coalesce(sum(subtotal+tax),0) FROM public.crm_order_remainder_close_line;
 SELECT 'tracked sales deliveries', count(*), coalesce(sum(quantity),0) FROM public.crm_order_stock_allocation;
 SELECT 'tracked customer returns', count(*), coalesce(sum(quantity),0) FROM public.crm_sales_return_allocation;
 SELECT 'tracked supplier returns', count(*), coalesce(sum(quantity),0) FROM public.crm_purchase_return_allocation;

@@ -30,3 +30,6 @@
 
 .approval-check { display: flex; align-items: flex-start; gap: .6rem; padding-block: .75rem; }
 .approval-check input[type=checkbox] { inline-size: auto; }
+
+.order-confirm textarea { display: block; inline-size: 100%; min-block-size: 5rem; resize: vertical; }
+.closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }

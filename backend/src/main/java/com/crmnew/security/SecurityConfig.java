@@ -73,7 +73,7 @@ public class SecurityConfig {
                     .requestMatchers("/api/employees/**", "/api/notifications/**").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers(HttpMethod.GET, "/api/search").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
                     .requestMatchers("/api/orders/approval-policy").hasAnyAuthority(ADMIN, OWNER)
-                    .requestMatchers(HttpMethod.POST, "/api/orders/*/approve").hasAnyAuthority(ADMIN, OWNER, MANAGER)
+                    .requestMatchers(HttpMethod.POST, "/api/orders/*/approve", "/api/orders/*/close-remainder").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers("/api/orders/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers("/api/leads/**", "/api/customers/**", "/api/tasks/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers(HttpMethod.GET, "/api/products/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)

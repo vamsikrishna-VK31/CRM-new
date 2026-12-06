@@ -16,6 +16,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.math.*;
@@ -66,8 +67,11 @@ public class SalesOrderService {
     public record ShippedLine(long orderLineId,long saleId,long quantity,BigDecimal discount,BigDecimal subtotal,
                               BigDecimal tax,BigDecimal total) {}
     public record ShipmentView(long id,String reference,Instant recordedAt,String recordedBy,List<ShippedLine> lines) {}
-    public record ShipmentProgress(long lineId,long shipped,long remaining) {}
-    public record ShipmentHistory(List<ShipmentProgress> progress,List<ShipmentView> content,int page,int totalPages) {}
+    public record CloseInput(@NotNull @PositiveOrZero Long version,@NotBlank @Size(max=500) String reason) {}
+    public record ClosedLine(long orderLineId,long quantity,BigDecimal discount,BigDecimal subtotal,BigDecimal tax,BigDecimal total) {}
+    public record ClosureView(long reviewedVersion,String reason,Instant closedAt,String closedBy,List<ClosedLine> lines) {}
+    public record ShipmentProgress(long lineId,long shipped,long remaining,long cancelled) {}
+    public record ShipmentHistory(List<ShipmentProgress> progress,List<ShipmentView> content,int page,int totalPages,ClosureView closure) {}
     private record ShipmentSelection(String reference,Map<Long,Long> lines,List<AllocationInput> allocations,String fingerprint) {}
     public record AllocationPage(List<StockTrackingService.AllocationOption> content,int number,int size,long totalElements,int totalPages){}
     public record OrderDetail(OrderSummary order, List<LineView> lines) {}
@@ -91,11 +95,14 @@ public class SalesOrderService {
     private final SalesShipmentLines shippedLines;
     private final QuoteApprovalPolicies policies;
     private final QuoteApprovals approvals;
+    private final OrderRemainderCloses closures;
+    private final OrderRemainderCloseLines closedLines;
 
     public SalesOrderService(SalesOrderRepository orders, SalesOrderLineRepository lines, ContactRepository contacts,
                              ProductRepository products, SaleService sales, QuoteRevisionRepository revisions, ObjectMapper mapper,
                              StockTrackingService tracking, SalesOrderStockAllocationRepository stockAllocations,
-                             SalesShipments shipments, SalesShipmentLines shippedLines, QuoteApprovalPolicies policies, QuoteApprovals approvals) {
+                             SalesShipments shipments, SalesShipmentLines shippedLines, QuoteApprovalPolicies policies, QuoteApprovals approvals,
+                             OrderRemainderCloses closures, OrderRemainderCloseLines closedLines) {
         this.orders = orders;
         this.lines = lines;
         this.contacts = contacts;
@@ -107,6 +114,7 @@ public class SalesOrderService {
         this.stockAllocations=stockAllocations;
         this.shipments=shipments; this.shippedLines=shippedLines;
         this.policies=policies; this.approvals=approvals;
+        this.closures=closures; this.closedLines=closedLines;
     }
 
     @Transactional(readOnly = true)
@@ -354,7 +362,7 @@ public class SalesOrderService {
         return new AllocationPage(result.getContent(),result.getNumber(),result.getSize(),result.getTotalElements(),result.getTotalPages());
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public ShipmentHistory shipmentHistory(long id,int page,int size){
         if(page<0||size<1||size>25)throw fail(BAD_REQUEST,"Use a non-negative shipment page and size from 1 to 25.");
         orders.findById(id).orElseThrow(()->fail(NOT_FOUND,"Order not found."));
@@ -362,11 +370,67 @@ public class SalesOrderService {
         var previous=shipped(orderLines);
         var history=shipments.findByOrderIdOrderByIdDesc(id,PageRequest.of(page,size));
         var entries=shipmentRows(history.stream().map(x->x.id).toList());
+        var closure=closures.findById(id).map(row->{
+            var items=closedLines.findByOrderIdOrderByOrderLineIdAsc(id).stream().map(l->
+                    new ClosedLine(l.orderLineId,l.quantity,l.discount,l.subtotal,l.tax,l.subtotal.add(l.tax))).toList();
+            return new ClosureView(row.reviewedVersion,row.reason,row.closedAt,row.closedBy,items);
+        }).orElse(null);
+        var cancelled=new HashMap<Long,Long>();
+        if(closure!=null)closure.lines().forEach(l->cancelled.put(l.orderLineId(),l.quantity()));
         return new ShipmentHistory(orderLines.stream().map(l->{
             long units=previous.getOrDefault(l.id,0L);
-            return new ShipmentProgress(l.id,units,l.quantity-units);
+            long closed=cancelled.getOrDefault(l.id,0L);
+            return new ShipmentProgress(l.id,units,l.quantity-units-closed,closed);
         }).toList(),history.stream().map(row->shipmentView(row,entries.getOrDefault(row.id,List.of()))).toList(),
-                page,history.getTotalPages());
+                page,history.getTotalPages(),closure);
+    }
+
+    @Transactional
+    public OrderDetail closeRemainder(long id,CloseInput input,String actor,AccountRole role){
+        if(role!=AccountRole.SUPER_ADMIN && role!=AccountRole.BUSINESS_OWNER && role!=AccountRole.MANAGER)
+            throw fail(FORBIDDEN,"Only a manager, business owner, or administrator can close an undelivered remainder.");
+        if(input==null || input.version()==null || input.version()<0 || input.reason()==null
+                || input.reason().isBlank() || input.reason().length()>500
+                || input.reason().codePoints().anyMatch(c->Character.isISOControl(c) && c!='\n' && c!='\r' && c!='\t'))
+            throw fail(BAD_REQUEST,"Enter the reviewed order version and a reason of up to 500 characters.");
+        String reason=input.reason().strip().replace("\r\n","\n").replace('\r','\n');
+        var order=orders.lockById(id).orElseThrow(()->fail(NOT_FOUND,"Order not found."));
+        if(order.state==State.SHORT_CLOSED){
+            var closure=closures.findById(id).orElseThrow(()->fail(CONFLICT,"The order closure record is unavailable."));
+            if(closure.reviewedVersion!=input.version() || !closure.reason.equals(reason))
+                throw fail(CONFLICT,"The remainder was already closed with different review details.");
+            return detail(order);
+        }
+        if(order.state!=State.PARTIAL)
+            throw fail(CONFLICT,"Only a partially delivered order has an undelivered remainder to close.");
+        if(!Objects.equals(order.version,input.version()))
+            throw fail(CONFLICT,"The order changed after you reviewed it. Reopen it before closing the remainder.");
+
+        var orderLines=lines.findByOrderIdOrderByLineNumberAsc(id);
+        var previous=shipped(orderLines);
+        var records=new ArrayList<OrderRemainderCloseLine>();
+        for(var line:orderLines){
+            long delivered=previous.getOrDefault(line.id,0L);
+            if(delivered>line.quantity)throw fail(CONFLICT,"Shipment records exceed the ordered quantity.");
+            long remaining=line.quantity-delivered;
+            if(remaining==0)continue;
+            var pricing=ShipmentPricing.slice(line,delivered,remaining);
+            var entry=new OrderRemainderCloseLine();
+            entry.orderLineId=line.id; entry.orderId=id; entry.quantity=remaining;
+            entry.discount=pricing.discount(); entry.subtotal=pricing.subtotal(); entry.tax=pricing.tax();
+            records.add(entry);
+        }
+        if(records.isEmpty()||previous.values().stream().noneMatch(q->q>0))
+            throw fail(CONFLICT,"Both posted and undelivered quantities are required to close a remainder.");
+
+        var closure=new OrderRemainderClose();
+        closure.orderId=id; closure.reviewedVersion=input.version(); closure.reason=reason;
+        closure.closedAt=instant(); closure.closedBy=actor;
+        closures.saveAndFlush(closure);
+        closedLines.saveAllAndFlush(records);
+        order.state=State.SHORT_CLOSED; order.updatedAt=closure.closedAt; order.updatedBy=actor;
+        orders.saveAndFlush(order);
+        return toDetail(order,orderLines);
     }
 
     @Transactional
@@ -491,7 +555,7 @@ public class SalesOrderService {
                 yield State.DELIVERED;
             }
             case CANCEL -> {
-                if (order.state == State.DELIVERED || order.state == State.PARTIAL || order.state == State.CANCELLED) {
+                if (order.state != State.QUOTATION && order.state != State.APPROVED && order.state != State.ORDERED) {
                     throw fail(CONFLICT, "Only a not-yet-delivered order can be cancelled.");
                 }
                 yield State.CANCELLED;

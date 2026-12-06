@@ -8,16 +8,18 @@ import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
 import {DeliveryAllocation, OrderDeliveryAllocationsComponent} from './order-delivery-allocations.component';
 
-type State = 'QUOTATION' | 'APPROVED' | 'ORDERED' | 'PARTIAL' | 'DELIVERED' | 'CANCELLED';
-type Action = 'approve' | 'order' | 'deliver' | 'ship' | 'cancel';
+type State = 'QUOTATION' | 'APPROVED' | 'ORDERED' | 'PARTIAL' | 'DELIVERED' | 'SHORT_CLOSED' | 'CANCELLED';
+type Action = 'approve' | 'order' | 'deliver' | 'ship' | 'cancel' | 'close-remainder';
 type Page<T> = { content: T[]; totalPages: number; totalElements: number };
 type Header = { id: number; version: number; revisionNumber: number; reference: string; customerId: number; warehouse: string; state: State; subtotal: number; tax: number; total: number; createdAt: string; updatedAt: string };
 type Line = { id: number; lineNumber: number; productId: number; sku: string; productName: string; quantity: number; unitPrice: number; taxRate: number; discount: number; subtotal: number; tax: number; total: number; postedSaleId: number | null; trackingMode?:'NONE'|'LOT'|'SERIAL'; allocations?:{identityId:number;code:string;quantity:number;ledgerId:number}[]|null };
 type Detail = { order: Header; lines: Line[] };
 type Shipment = { id: number; reference: string; recordedAt: string; lines: { orderLineId: number; saleId: number;
   quantity: number; discount: number; subtotal: number; tax: number; total: number }[] };
-type ShipmentProgress = { lineId: number; shipped: number; remaining: number };
-type ShipmentHistory = { progress: ShipmentProgress[]; content: Shipment[]; page: number; totalPages: number };
+type ShipmentProgress = { lineId: number; shipped: number; remaining: number; cancelled: number };
+type ClosedRemainder = { reviewedVersion: number; reason: string; closedAt: string; closedBy: string;
+  lines: { orderLineId: number; quantity: number; total: number; tax: number; discount: number }[] };
+type ShipmentHistory = { closure: ClosedRemainder | null; progress: ShipmentProgress[]; content: Shipment[]; page: number; totalPages: number };
 type ApprovalReview = { policyVersion: number; permitted: boolean; reason: string | null; evidence: {
   revisionNumber: number; approvedTotal: number; policyVersion: number; approvedAt: string; approvedBy: string; approverRole: string;
 } | null };
@@ -84,6 +86,7 @@ export class OrderPipelineComponent implements OnChanges {
   readonly shipmentSelection = signal<Line[]>([]);
   shipUnits: Record<number, number | null> = {};
   shipReference = '';
+  closeReason = '';
   readonly listError = signal('');
   readonly detailError = signal('');
   readonly notices = signal('');
@@ -92,10 +95,10 @@ export class OrderPipelineComponent implements OnChanges {
   draft: DraftLine[] = [{ productId: null, quantity: 1, discount: null }];
 
   readonly stateLabels: Record<State, string> = {
-    QUOTATION: 'Quotation', APPROVED: 'Approved', ORDERED: 'Ordered', PARTIAL: 'Partially delivered', DELIVERED: 'Delivered', CANCELLED: 'Cancelled'
+    QUOTATION: 'Quotation', APPROVED: 'Approved', ORDERED: 'Ordered', PARTIAL: 'Partially delivered', DELIVERED: 'Delivered', SHORT_CLOSED: 'Remainder closed', CANCELLED: 'Cancelled'
   };
   readonly actionLabels: Record<Action, string> = {
-    approve: 'Approve quote', order: 'Place order', deliver: 'Deliver and post sales', ship: 'Record shipment', cancel: 'Cancel order'
+    approve: 'Approve quote', order: 'Place order', deliver: 'Deliver and post sales', ship: 'Record shipment', cancel: 'Cancel order', 'close-remainder': 'Close undelivered units'
   };
 
   ngOnChanges(): void {
@@ -195,7 +198,7 @@ export class OrderPipelineComponent implements OnChanges {
 
   private show(data: Detail): void {
     this.detail.set(data); this.loadApproval(data.order.id);
-    if (['ORDERED','PARTIAL','DELIVERED'].includes(data.order.state)) this.loadShipping();
+    if (['ORDERED','PARTIAL','DELIVERED','SHORT_CLOSED'].includes(data.order.state)) this.loadShipping();
   }
 
   private clearApproval(): void {
@@ -307,7 +310,12 @@ export class OrderPipelineComponent implements OnChanges {
 
   advance(state: State): Action | null {
     if (state === 'QUOTATION' && (!this.canApprove || !this.approvalReview()?.permitted)) return null;
-    return ({ QUOTATION: 'approve', APPROVED: 'order', ORDERED: 'deliver', PARTIAL: 'ship', DELIVERED: null, CANCELLED: null } satisfies Record<State, Action | null>)[state];
+    return ({ QUOTATION: 'approve', APPROVED: 'order', ORDERED: 'deliver', PARTIAL: 'ship', DELIVERED: null, SHORT_CLOSED: null, CANCELLED: null } satisfies Record<State, Action | null>)[state];
+  }
+
+  canCloseRemainder(): boolean {
+    return this.canApprove && this.detail()?.order.state === 'PARTIAL' && !this.shippingLoading()
+      && !this.shippingError() && !!this.shipping()?.progress.some(line => line.remaining > 0);
   }
 
   ask(action: Action): void {
@@ -317,6 +325,10 @@ export class OrderPipelineComponent implements OnChanges {
     if (action === 'ship') {
       this.shipUnits = {}; this.shipReference = ''; this.shipmentSelection.set([]);
       if (!this.shipping()) this.loadShipping();
+    }
+    if (action === 'close-remainder') {
+      if (!this.canCloseRemainder()) return;
+      this.closeReason = '';
     }
     this.pendingAction.set(action);
   }
@@ -338,10 +350,16 @@ export class OrderPipelineComponent implements OnChanges {
       return;
     }
     if (action === 'deliver' && allocations === null) return;
+    if (action === 'close-remainder' && (!this.canCloseRemainder() || !this.closeReason.trim() || this.closeReason.length > 500)) return;
     const review = this.approvalReview();
     if (action === 'approve' && !review?.permitted) return;
-    const body = action === 'approve' ? {version:header.version,policyVersion:review?.policyVersion} : action === 'deliver' ? {allocations} : {};
+    const body = action === 'approve' ? {version:header.version,policyVersion:review?.policyVersion}
+      : action === 'deliver' ? {allocations}
+      : action === 'close-remainder' ? {version:header.version,reason:this.closeReason.trim()} : {};
     this.send('/api/orders/' + header.id + '/' + action, body, result => {
+      if (action === 'close-remainder') {
+        this.notices.set('Undelivered units closed. Posted shipments were not changed.'); this.clearShipping();
+      }
       this.show(result); this.pendingAction.set(null); this.load();
     });
   }

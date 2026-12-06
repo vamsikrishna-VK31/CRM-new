@@ -16,7 +16,7 @@
         <thead><tr><th scope="col">Reference</th><th scope="col">Customer</th><th scope="col">Warehouse</th><th scope="col">Stage</th><th scope="col" class="amount">Total</th><th scope="col">Updated</th><th scope="col">Details</th></tr></thead>
         <tbody>@for (order of headers(); track order.id) {
           <tr><td><strong>{{ order.reference }}</strong></td><td>#{{ order.customerId }}</td><td>{{ order.warehouse }}</td>
-            <td><span class="status" [class.delivered]="order.state === 'DELIVERED'" [class.cancelled]="order.state === 'CANCELLED'">{{ stateLabels[order.state] }}</span></td>
+            <td><span class="status" [class.delivered]="order.state === 'DELIVERED'" [class.cancelled]="(order.state === 'CANCELLED' || order.state === 'SHORT_CLOSED')">{{ stateLabels[order.state] }}</span></td>
             <td class="amount">{{ order.total | currency:'INR' }}</td><td>{{ order.updatedAt | date:'mediumDate' }}</td>
             <td><button mat-button type="button" (click)="inspect(order.id)" [attr.aria-label]="'View ' + order.reference">View</button></td></tr>
         }</tbody>
@@ -111,7 +111,7 @@
           <thead><tr><th scope="col">Product</th><th scope="col" class="amount">Quantity</th><th scope="col" class="amount">Unit price</th><th scope="col" class="amount">Discount</th><th scope="col" class="amount">Line total</th><th scope="col">Posted sale</th></tr></thead>
           <tbody>@for (line of data.lines; track line.id) {
             <tr><td><strong>{{ line.productName }}</strong> <small>{{ line.sku }}</small></td><td class="amount">{{ line.quantity }}
-              @if (progress(line.id); as units) { <small class="shipment-count">{{ units.shipped }} shipped · {{ units.remaining }} left</small> }
+              @if (progress(line.id); as units) { <small class="shipment-count">{{ units.shipped }} shipped · @if (units.cancelled) { {{ units.cancelled }} cancelled } @else { {{ units.remaining }} left }</small> }
             </td>
               <td class="amount">{{ line.unitPrice | currency:'INR' }}</td><td class="amount">{{ line.discount | currency:'INR' }}</td><td class="amount">{{ line.total | currency:'INR' }}</td>
               <td>{{ line.postedSaleId === null ? ((progress(line.id)?.shipped ?? 0) > 0 ? 'See shipments' : 'Not posted') : '#' + line.postedSaleId }}
@@ -143,6 +143,17 @@
       @if (shippingLoading()) { <p role="status">Checking shipment history…</p> }
       @if (shippingError()) { <p class="error alert" role="alert">{{ shippingError() }} <button mat-button (click)="loadShipping()">Retry</button></p> }
       @if (shipping(); as shipHistory) {
+        @if (shipHistory.closure; as closure) {
+          <section class="order-history" aria-label="Closed order remainder">
+            <h3>Undelivered units closed</h3>
+            <p>{{ closure.closedBy }} · {{ closure.closedAt | date:'medium' }}</p>
+            <p class="closure-reason">{{ closure.reason }}</p>
+            <ul>@for (line of closure.lines; track line.orderLineId) {
+              <li>{{ productName(line.orderLineId) }} × {{ line.quantity }} cancelled · {{ line.total | currency:'INR' }} not billed</li>
+            }</ul>
+            <p>Posted shipments, invoices, and payments are unchanged.</p>
+          </section>
+        }
         @if (shipHistory.content.length) {
           <section class="order-history" aria-label="Posted shipments">
             <h3>Posted shipments</h3>
@@ -218,6 +229,13 @@
               <crm-order-delivery-allocations [token]="token" [orderId]="data.order.id" [lines]="shipmentSelection()" (checked)="deliveryAllocations.set($event)" />
             }
           }
+          @else if (action === 'close-remainder') {
+            <p>These units will no longer be deliverable. Posted stock movements, sales, invoices, and payments stay as they are.</p>
+            <ul>@for (line of shipping()?.progress ?? []; track line.lineId) {
+              @if (line.remaining > 0) { <li>{{ productName(line.lineId) }} × {{ line.remaining }}</li> }
+            }</ul>
+            <label>Reason <textarea [(ngModel)]="closeReason" maxlength="500" required [disabled]="busy()"></textarea></label>
+          }
           @else if (action === 'cancel') { <p>A cancelled order cannot be reopened. No stock has been posted.</p> }
           @else if (action === 'approve') { <p>Approve reviewed quote revision {{ data.order.revisionNumber }}. If it changed, reopen it to review the latest version.</p> }
           @else { <p>This advances the quotation and does not post stock or a payment.</p> }
@@ -227,7 +245,7 @@
               <button mat-flat-button type="button" [disabled]="!shipping() || shippingLoading() || !!shippingError()" (click)="reviewShipment()">Review shipment</button>
             } @else {
               @if (action === 'ship') { <button mat-button type="button" [disabled]="busy()" (click)="editShipment()">Edit quantities</button> }
-              <button mat-flat-button type="button" [disabled]="busy()||((action==='deliver'||action==='ship')&&deliveryAllocations()===null)" (click)="proceed()">{{ busy() ? 'Saving…' : action === 'ship' ? 'Confirm shipment' : 'Confirm' }}</button>
+              <button mat-flat-button type="button" [disabled]="busy()||((action==='deliver'||action==='ship')&&deliveryAllocations()===null)||(action==='close-remainder'&&(!canCloseRemainder()||!closeReason.trim()))" (click)="proceed()">{{ busy() ? 'Saving…' : action === 'ship' ? 'Confirm shipment' : action === 'close-remainder' ? 'Confirm remainder closure' : 'Confirm' }}</button>
             }
           </div>
         </div>
@@ -237,11 +255,14 @@
           <button mat-button type="button" [disabled]="historyLoading()" (click)="loadHistory()">Revision history</button>
           @if (canManage) {
             @if (data.order.state === 'QUOTATION') { <button mat-button type="button" (click)="edit()">Edit quotation</button> }
-            @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED' && data.order.state!=='PARTIAL') {
+            @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED' && data.order.state!=='PARTIAL' && data.order.state!=='SHORT_CLOSED') {
               <button mat-button type="button" (click)="ask('cancel')">Cancel order</button>
             }
             @if (data.order.state === 'ORDERED') {
               <button mat-button type="button" (click)="ask('ship')">Record shipment</button>
+            }
+            @if (canCloseRemainder()) {
+              <button mat-button type="button" (click)="ask('close-remainder')">Close undelivered units</button>
             }
             @if (advance(data.order.state); as nextAction) {
               <button mat-flat-button type="button" (click)="ask(nextAction)">{{ actionLabels[nextAction] }}</button>
