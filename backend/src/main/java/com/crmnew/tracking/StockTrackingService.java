@@ -8,6 +8,7 @@ import com.crmnew.catalog.StockMovementRepository;
 import jakarta.validation.constraints.*;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import org.hibernate.Hibernate;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -19,7 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional(readOnly = true)
-class StockTrackingService {
+public class StockTrackingService {
     enum Operation { IN, OUT, TRANSFER }
 
     record ModeInput(@NotNull Product.TrackingMode mode) {}
@@ -32,7 +33,10 @@ class StockTrackingService {
                       @NotBlank @Size(max = 500) String reason) {}
     record ProductState(long productId, Product.TrackingMode mode) {}
     record IdentityView(long id, String code, LocalDate expiryDate, Instant registeredAt) {}
-    record TraceView(long ledgerId, String warehouse, long quantity, String reference, Instant recordedAt) {}
+    public record TraceView(long ledgerId, String warehouse, long quantity, String reference, Instant recordedAt) {}
+    public record AllocationOption(long identityId,String code,long availableQuantity,LocalDate expiryDate) {}
+    public record IssueAllocation(long identityId,long quantity) {}
+    public record IssuedAllocation(long identityId,String code,long quantity,long ledgerId) {}
     record QuantityView(String warehouse, long quantity) {}
     record CountView(long id, String warehouse, long expectedQuantity, long countedQuantity,
                      String reference, String reason, Long ledgerId, Instant recordedAt, String recordedBy) {}
@@ -120,6 +124,58 @@ class StockTrackingService {
         };
     }
 
+    /** Internal scoped read used after the order service verifies the actual order line and warehouse. */
+    public Page<AllocationOption> availableForAllocation(long productId,String warehouse,int page,int size) {
+        if(page<0||size<1||size>100)throw error(HttpStatus.BAD_REQUEST,"Invalid page");
+        Product p=product(productId);
+        if(!p.active)throw error(HttpStatus.CONFLICT,"Product is inactive");
+        if(p.trackingMode==Product.TrackingMode.NONE)return Page.empty(PageRequest.of(page,size));
+        String source=normalize(warehouse);
+        verifyWarehouse(productId,source);
+        return trace.availableToAllocate(productId,source,businessDate(),PageRequest.of(page,size)).map(
+                row -> new AllocationOption(row.getIdentityId(),row.getCode(),row.getAvailableQuantity(),row.getExpiryDate()));
+    }
+
+    /** The order delivery owns the transaction and records the issued ledger IDs with its immutable line. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public List<IssuedAllocation> issueForSale(long productId,String warehouse,long saleId,
+            List<IssueAllocation> allocations,String actor){
+        Product p=lock(productId);
+        requireTracked(p);
+        if(saleId<1||allocations==null||allocations.isEmpty()||allocations.size()>1000)
+            throw error(HttpStatus.BAD_REQUEST,"A posted sale and its exact lot or serial allocations are required");
+        String source=normalize(warehouse),reference="ORDER-SALE:"+saleId;
+        verifyWarehouse(productId,source);
+        LocalDate today=businessDate();
+        var prepared=new LinkedHashMap<StockIdentity,Long>();
+        var seen=new HashSet<Long>();
+        for(var row:allocations){
+            if(row==null||row.identityId()<1||row.quantity()<1||row.quantity()>1_000_000_000L||!seen.add(row.identityId()))
+                throw error(HttpStatus.BAD_REQUEST,"Choose each identity once and enter a valid quantity");
+            var identity=identity(row.identityId());
+            if(identity.productId!=productId)throw error(HttpStatus.BAD_REQUEST,"A selected identity is not for this order-line product");
+            if(identity.expiryDate!=null&&identity.expiryDate.isBefore(today))
+                throw error(HttpStatus.CONFLICT,"An expired lot cannot be allocated for sales delivery");
+            boolean serial=p.trackingMode==Product.TrackingMode.SERIAL;
+            if(serial&&row.quantity()!=1)throw error(HttpStatus.BAD_REQUEST,"Each allocated serial must have quantity one");
+            long available=trace.balance(identity.id,source);
+            if(available<row.quantity()||(serial&&(available!=1||trace.total(identity.id)!=1)))
+                throw error(HttpStatus.CONFLICT,"Insufficient identified stock at the order warehouse or inconsistent serial history");
+            if(trace.existsByIdentityIdAndReference(identity.id,reference))
+                throw error(HttpStatus.CONFLICT,"The selected identity already has a trace for this sale");
+            prepared.put(identity,row.quantity());
+        }
+        var issued=new ArrayList<IssuedAllocation>();
+        for(var selected:prepared.entrySet()){
+            var identity=selected.getKey();long quantity=selected.getValue();
+            var event=appendTrace(p,identity,source,-quantity,reference,actor);
+            issued.add(new IssuedAllocation(identity.id,identity.code,quantity,event.ledgerId()));
+        }
+        return List.copyOf(issued);
+    }
+
+    private static LocalDate businessDate(){return LocalDate.now(ZoneId.of("Asia/Kolkata"));}
+
     public QuantityView balance(long id, String warehouse) {
         product(id);
         String code = normalize(warehouse);
@@ -129,6 +185,15 @@ class StockTrackingService {
     public Page<CountView> counts(long id, int page, int size) {
         product(id);
         return counts.findByProductId(id, page(page, size)).map(StockTrackingService::view);
+    }
+
+    /** Called only from the enclosing purchase receipt transaction after the warehouse is verified. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public long receiveForProduct(long productId,long identityId,String warehouse,long quantity,String reference,String actor){
+        StockIdentity registered=identity(identityId);
+        if(!Objects.equals(registered.productId,productId))
+            throw error(HttpStatus.BAD_REQUEST,"Lot or serial does not belong to the selected purchase product");
+        return post(identityId,new MoveInput(Operation.IN,warehouse,null,quantity,reference),actor).getFirst().ledgerId();
     }
 
     @Transactional

@@ -33,7 +33,7 @@ const paths: Record<string, string> = {
 const sections: Record<string,string> = {
   Dashboard:'grid', 'Business Intelligence':'chart', Leads:'leads', Customers:'people', Sales:'cart',
   'Order Pipeline':'pipeline', Tasks:'tasks', Products:'box', Inventory:'stock', Warehouses:'warehouse', 'Stock Tracking':'tracking',
-  Purchases:'truck', Employees:'people', Payments:'wallet', 'Bank Reconciliation':'reconciliation', Collections:'collection', 'Sales Returns':'returns', Invoices:'note', Expenses:'receipt',
+  Purchases:'truck', Employees:'people', Payments:'wallet', 'Bank Reconciliation':'reconciliation', 'Supplier Settlements':'wallet', Collections:'collection', 'Sales Returns':'returns', Invoices:'note', Expenses:'receipt',
   Budgets:'budget', 'Profit Analytics':'chart', Reports:'note', Notifications:'bell', Administration:'shield',
 };
 

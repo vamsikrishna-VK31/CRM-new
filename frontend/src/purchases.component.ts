@@ -7,17 +7,21 @@ import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
 
 type Page<T> = { content: T[]; totalPages: number; totalElements: number };
+type TrackingMode = 'NONE' | 'LOT' | 'SERIAL';
+type IdentityOption = {id:number; code:string; expiryDate:string|null};
+type AllocationDraft = {key:number;identityId:number|null;quantity:number|null};
+type Allocation = {identityId:number;quantity:number;movementId:number};
 type PurchaseStatus = 'DRAFT' | 'ORDERED' | 'PARTIAL' | 'RECEIVED';
 type Vendor = { id: number; code: string; name: string; email: string | null; phone: string | null };
 type Product = { id: number; sku: string; name: string; active: boolean; unitCost: number };
 type Purchase = { id: number; reference: string; vendor: string; warehouse: string; status: PurchaseStatus; subtotal: number; createdAt: string; receivedAt: string | null };
 type Line = { productId: number | null; quantity: number; unitCost: number | null };
 type OrderDetail = { order: Purchase; lines: OrderLine[] };
-type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number; receivedQuantity: number; remainingQuantity: number };
+type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number; receivedQuantity: number; remainingQuantity: number; trackingMode:TrackingMode };
 type PurchaseReturn = { id: number; reference: string; reason: string; subtotal: number; recordedAt: string;
   lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number }[] };
 type Receipt = { id:number|null; reference:string|null; legacy:boolean; receivedAt:string|null; receivedBy:string|null;
-  lines:{productId:number;sku:string;product:string;quantity:number;movementId:number|null}[] };
+  lines:{productId:number;sku:string;product:string;quantity:number;movementId:number|null;allocations:Allocation[]}[] };
 const PAGE_SIZE = 25;
 
 @Component({
@@ -61,6 +65,12 @@ export class PurchasesComponent implements OnInit {
   readonly loadingReceipts = signal(false);
   receiptReference = '';
   receiptQuantities: Record<number,number|null> = {};
+  receiptAllocations:Partial<Record<number,AllocationDraft[]>>={};
+  readonly identities=signal<Partial<Record<number,IdentityOption[]>>>({});
+  readonly identityPages=signal<Record<number,{page:number;totalPages:number}>>({});
+  readonly identityLoading=signal<Record<number,boolean>>({});
+  private allocationKey=0;
+  private receiptEditorGeneration=0;
   returnReference = '';
   returnReason = '';
   returnQuantities: Record<number, number | null> = {};
@@ -214,6 +224,7 @@ export class PurchasesComponent implements OnInit {
     this.returnListRequest?.unsubscribe();
     this.receiptListRequest?.unsubscribe();
     this.receiptEditor.set(false);
+    this.receiptEditorGeneration++;
     this.receipts.set([]);
     this.receiptPage.set(0);
     this.receiptPages.set(0);
@@ -240,6 +251,11 @@ export class PurchasesComponent implements OnInit {
 
   canReceive(data:OrderDetail):boolean { return data.order.status === 'ORDERED' || data.order.status === 'PARTIAL'; }
 
+  tracked(line:OrderLine):boolean {return line.trackingMode==='LOT'||line.trackingMode==='SERIAL';}
+  canBulkReceive(data:OrderDetail):boolean {
+    return !data.lines.some(line=>line.remainingQuantity>0&&this.tracked(line));
+  }
+
   hasReceived(data:OrderDetail):boolean { return data.order.status === 'RECEIVED' || data.order.status === 'PARTIAL'; }
 
   readReceipts(id:number,page:number):void {
@@ -259,23 +275,80 @@ export class PurchasesComponent implements OnInit {
     this.returnEditor.set(false);
     this.receiptReference='';
     this.receiptQuantities={};
+    this.receiptAllocations={};
+    this.receiptEditorGeneration++;
+    this.identities.set({});
+    this.identityPages.set({});
+    this.identityLoading.set({});
     this.error.set('');
     this.notice.set('');
     this.receiptEditor.set(true);
+  }
+
+  addReceiptAllocation(line:OrderLine):void {
+    const rows=this.receiptAllocations[line.productId]??[];
+    if(rows.length>=100)return;
+    this.receiptAllocations[line.productId]=[...rows,{key:++this.allocationKey,identityId:null,quantity:line.trackingMode==='SERIAL'?1:null}];
+    if(!this.identityPages()[line.productId])this.loadIdentities(line.productId,0);
+  }
+
+  removeReceiptAllocation(productId:number,key:number):void {
+    this.receiptAllocations[productId]=(this.receiptAllocations[productId]??[]).filter(row=>row.key!==key);
+  }
+
+  canLoadMoreIdentities(productId:number):boolean {
+    const entry=this.identityPages()[productId];
+    return !!entry&&entry.page+1<entry.totalPages;
+  }
+
+  moreIdentities(productId:number):void {
+    const entry=this.identityPages()[productId];
+    if(entry&&this.canLoadMoreIdentities(productId))this.loadIdentities(productId,entry.page+1);
+  }
+
+  private loadIdentities(productId:number,page:number):void {
+    if(this.identityLoading()[productId])return;
+    const generation=this.receiptEditorGeneration;
+    this.identityLoading.update(all=>({...all,[productId]:true}));
+    this.http.get<Page<IdentityOption>>('/api/inventory/tracking/products/'+productId+'/identities',this.query(page,100))
+      .pipe(takeUntilDestroyed(this.destroy),finalize(()=>{
+        if(generation===this.receiptEditorGeneration)this.identityLoading.update(all=>({...all,[productId]:false}));
+      }))
+      .subscribe({
+        next: resulting=>{
+          if(generation!==this.receiptEditorGeneration)return;
+          this.identities.update(all=>({...all,[productId]:this.merge(all[productId]??[],resulting.content)}));
+          this.identityPages.update(all=>({...all,[productId]:{page,totalPages:resulting.totalPages}}));
+        },
+        error: err=>{if(generation===this.receiptEditorGeneration)this.error.set(this.message(err,'Could not load registered lot or serial choices.'));}
+      });
   }
 
   saveReceipt(data:OrderDetail):void {
     if(this.busy() || !this.receiptReference.trim()) return;
     const lines=data.lines.flatMap(row => {
       const quantity=this.receiptQuantities[row.productId];
-      return quantity ? [{productId:row.productId,quantity}] : [];
+      const allocations=this.tracked(row)?(this.receiptAllocations[row.productId]??[])
+        .map(a=>({identityId:a.identityId,quantity:a.quantity})):[];
+      return quantity ? [{productId:row.productId,quantity,allocations,mode:row.trackingMode}] : [];
     });
     if(!lines.length || lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1 ||
       line.quantity > (data.lines.find(row=>row.productId===line.productId)?.remainingQuantity ?? 0))) {
       this.error.set('Enter a whole number within the remaining quantity for at least one product.');
       return;
     }
-    this.write<Receipt>('/api/purchases/'+data.order.id+'/receipts',{reference:this.receiptReference,lines},receipt=>{
+    if(lines.some(line=>(line.mode==='LOT'||line.mode==='SERIAL')&&(!line.allocations.length
+      ||new Set(line.allocations.map(a=>a.identityId)).size!==line.allocations.length
+      ||line.allocations.some(a=>!a.identityId||a.quantity===null||!Number.isSafeInteger(a.quantity)||a.quantity<1
+        ||(line.mode==='SERIAL'&&a.quantity!==1))
+      ||line.allocations.reduce((sum,a)=>sum+(a.quantity??0),0)!==line.quantity))){
+      this.error.set('For every tracked line, choose distinct lot or serial IDs. Their quantities must equal the received quantity.');return;
+    }
+    if(lines.reduce((sum,line)=>sum+line.allocations.length,0)>300){
+      this.error.set('This shipment has more than 300 identity allocations. Split it into partial receipts.');return;
+    }
+    this.write<Receipt>('/api/purchases/'+data.order.id+'/receipts',{reference:this.receiptReference,
+      lines:lines.map(({productId,quantity,allocations})=>({productId,quantity,allocations}))},receipt=>{
       this.receiptEditor.set(false);
       this.notice.set('Receipt '+receipt.reference+' recorded. Stock was added to '+data.order.warehouse+'.');
       this.loadOrder(data.order.id);

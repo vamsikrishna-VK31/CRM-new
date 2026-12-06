@@ -4,6 +4,7 @@ import com.crmnew.catalog.*;
 import com.crmnew.contacts.*;
 import com.crmnew.invoices.*;
 import com.crmnew.sales.*;
+import com.crmnew.tracking.StockTrackingService;
 import org.junit.jupiter.api.Test;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +20,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
 @DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})
-@Import({SalesReturnService.class,SaleService.class,InvoiceService.class,CatalogService.class})
+@Import({SalesReturnService.class,SaleService.class,InvoiceService.class,CatalogService.class,StockTrackingService.class})
 @Transactional(propagation=Propagation.NOT_SUPPORTED)
 class SalesReturnWorkflowTest {
     @Autowired SalesReturnService returns;

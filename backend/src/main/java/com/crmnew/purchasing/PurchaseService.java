@@ -30,7 +30,7 @@ public class PurchaseService {
     public record OrderSummary(long id, String reference, long vendorId, String vendor, String warehouse, String status,
                                BigDecimal subtotal, Instant createdAt, Instant orderedAt, Instant receivedAt) {}
     public record LineView(long productId, String sku, String product, long quantity, BigDecimal unitCost,
-                           long returnedQuantity, long returnableQuantity, long receivedQuantity, long remainingQuantity) {}
+                           long returnedQuantity, long returnableQuantity, long receivedQuantity, long remainingQuantity, Product.TrackingMode trackingMode) {}
     public record OrderDetail(OrderSummary order, List<LineView> lines) {}
 
     private final VendorRepository vendors;
@@ -152,11 +152,17 @@ public class PurchaseService {
     private OrderDetail detail(PurchaseOrder p) {
         Map<Long, Long> received = receipts.receivedQuantities(p);
         Map<Long, Long> returned = received.isEmpty() ? Map.of() : returns.quantities(p.id);
+        Map<Long,Product.TrackingMode> trackingModes=new HashMap<>();
+        products.findAllById(p.lines.stream().map(l->l.productId).toList()).forEach(row->{
+            Product product=org.hibernate.Hibernate.unproxy(row,Product.class);
+            trackingModes.put(product.id,product.trackingMode);
+        });
         return new OrderDetail(summary(p), p.lines.stream().map(l -> {
             long inbound = received.getOrDefault(l.productId, 0L);
             long outbound = returned.getOrDefault(l.productId, 0L);
             return new LineView(l.productId,l.sku,l.productName,l.quantity,l.unitCost,outbound,
-                inbound-outbound,inbound,l.quantity-inbound);
+                trackingModes.get(l.productId)==Product.TrackingMode.NONE?inbound-outbound:0,
+                inbound,l.quantity-inbound,trackingModes.get(l.productId));
         }).toList());
     }
 

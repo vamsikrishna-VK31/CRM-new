@@ -64,3 +64,17 @@ test('sparklines show only real variation and preserve left-to-right order', asy
  assert.equal(relativeTrendPoints([0,NaN]),null);
  assert.equal(relativeTrendPoints([5,-5,5]),'3.0,4.0 36.0,28.0 69.0,4.0');
 });
+
+test('supplier settlement access is finance-only and manager is read-only', async () => {
+ const {isWorkspaceVisible,canRecordSupplierSettlements}=await import('../src/workspace-access.ts');
+ for(const role of ['SUPER_ADMIN','BUSINESS_OWNER','ACCOUNTANT']){
+  assert.equal(isWorkspaceVisible(role,'Supplier Settlements'),true);
+  assert.equal(canRecordSupplierSettlements(role),true);
+ }
+ assert.equal(isWorkspaceVisible('MANAGER','Supplier Settlements'),true);
+ assert.equal(canRecordSupplierSettlements('MANAGER'),false);
+ for(const role of ['INVENTORY_MANAGER','SALES_EXECUTIVE','']){
+  assert.equal(isWorkspaceVisible(role,'Supplier Settlements'),false);
+  assert.equal(canRecordSupplierSettlements(role),false);
+ }
+});

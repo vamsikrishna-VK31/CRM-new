@@ -10,7 +10,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Owner dashboard | Date ranges, matched-period KPIs where a valid comparison exists, revenue/profit and collection/expense series, lead funnel, top products, outstanding customer balances, invoice count, stock risks, recent business events and rule-based alerts. Values come from persisted records. No historical customer series without creation dates. |
 | Workspace UI | Responsive premium light/dark shell, persistent preferences, module links with browser navigation, role-aware affordances, accessible focus management and dashboard chart table fallback. |
 | Leads and tasks | Existing directory retained; bounded Kanban, versioned stage changes, one-time linked lead conversion, purchase/payment history, manually recorded communications, contact tags and per-user saved views; follow-up tasks with overdue filtering, completion and reopening. |
-| Inventory and purchasing | Existing product and ledger writes retained; batched catalog balances, warehouse registry and real stock balances, vendor directory, multi-line purchase orders with partial, retry-safe linked receipts, receipt history, and returns against quantities received. Returns do not record vendor refunds. Opt-in lot, serial and expiry records use the same stock ledger; physical counts and audited adjustments cover untracked goods; product lookup matches exact scanner-entered barcode or SKU. Legacy sales, purchasing and returns reject tracked products rather than bypass allocation. |
+| Inventory and purchasing | Existing product and ledger writes retained; batched catalog balances, warehouse registry and real stock balances, vendor directory, multi-line purchase orders with partial, retry-safe linked receipts, receipt history, and returns against quantities received. Opt-in lot and serial records use the same stock ledger. Purchase receipt intake accepts explicit registered allocations at an active registered warehouse; order delivery issues selected in-stock identities and preserves movement references. Physical counts cover untracked goods. Direct sales and tracked returns fail closed rather than bypass allocation; exact barcode/SKU lookup accepts scanner-entered text. |
 | Sales pipeline | Multi-line quotations with immutable revisions and line discounts, approval pinned to the reviewed revision, order, cancellation before delivery and atomic delivery. Posted discounts flow through sales, invoices and credits; the current invoicing model remains one invoice per posted sale line. |
 | Sales credits and collections | Eligible uncollected, untracked sales can be returned to their original warehouse with an immutable internal credit. Memo amounts reduce invoice and customer balances without changing booked cash. Collections has aging and assigned internal follow-ups. No payment execution, paid-money refunds or statutory credit notes. |
 | Invoices | One numbered invoice per posted sale, immutable totals and derived paid/outstanding status based on the existing payment ledger, plus an internal invoice-summary PDF. Invoice report shows original totals, credits, recorded receipts and current outstanding. No statutory e-invoicing. |
@@ -19,6 +19,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Budget planning | Monthly expense targets by category with booked actuals and remaining/spent summary. No forecasting. |
 | Reports | Real sales, inventory, profit, customer, payment and expense reports with bounded pagination and CSV, XLSX and PDF export; employee attendance report restricted by role. |
 | Employees | Paged directory, department, active state, editable attendance and role-scoped assignments for leads and pipeline records. Counts reflect current workloads and outcomes, not historic performance. |
+| Supplier settlement | Manual payments sent and cash refunds received against pre-tax received goods value. Linked supplier returns adjust the due amount or create supplier credit; no bank action, invoice matching, or statutory supplier accounting. |
 | Reconciliation | Import a bounded CSV of incoming credits, then manually link each to one exact recorded non-cash payment. Matching is audited and does not edit payment records or move money. |
 | Notifications | In-app current risk alerts, durable scheduled occurrences for task/lead reminders and newly recorded customers/pipeline records, with per-account read status. No email or SMS delivery. |
 | Administration | Persistent role-scoped accounts, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, and persisted revocation. |
@@ -28,13 +29,20 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 
 - Configurable approval thresholds and separation of duties, paid-money refunds and partial delivery.
 - Statutory GST/e-invoices and tax credit notes, multi-line consolidated invoices, automated bank feeds, reconciliation corrections and gateway integrations.
-- Vendor settlement, including supplier credit and refund accounting.
-- Allocation of tracked stock in standard sales/purchase/return flows; expiry enforcement, mobile camera scanning, tracked cycle counts and cost-layer valuation.
+- Supplier invoices, tax/withholding, multi-order settlements, reconciliation and actual bank integration.
+- Tracked sales and supplier returns, direct tracked sales, manual-movement expiry policy, mobile camera scanning, tracked cycle counts and cost-layer valuation.
 - Historical employee performance and assignment history, configurable permission policies, and external notification delivery and retries.
 - Complete cash-flow accounting, history for customer growth, independently validated forecasting and a calibrated business health score.
 - Full routing/service consolidation, account reset/recovery, MFA and SSO. Bearer tokens are kept in memory and not put in local storage.
 
 ## Integration notes
+
+- A tracked purchase receipt requires explicit registered lot/serial allocations per tracked line.
+  The old bulk-receive endpoint is still available for untracked goods, and rejects tracked lines.
+  Order delivery requires the exact lot or serial quantities from the order warehouse and keeps the
+  per-identity stock movement links; expired lots cannot be selected for order delivery.
+- Supplier Settlements records payments and already-received cash refunds only, with a unique
+  reference and audit history. A supplier credit is not itself a refund.
 
 - Approval now requires `POST /api/orders/{id}/approve` with `{"version": <current order.version>}`
   from the reviewed quote. Older callers must send this body; a stale revision is rejected.
@@ -51,7 +59,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
    in one deployment. Review employee and customer privacy, access grants, audit retention and tested
    backup/restore.
 2. Run migration/restore rehearsal against a snapshot and explicitly validate existing balances.
-   Flyway migrations are for an empty PostgreSQL schema; H2 data migration is a distinct job.
+   Use the [local synthetic restore tool](../ops/verify-postgres-restore.sh) to exercise the workflow. Real staging data must receive separate authorization and validation. Flyway migrations are for an empty PostgreSQL schema; H2 data migration is a distinct job.
 3. Validate TLS, secrets/key rotation/revocation, shared and ingress login throttling, monitoring,
    health checks, load and secure export behavior. Limit database grants and keep the application offline
    until acceptance checks are signed off.

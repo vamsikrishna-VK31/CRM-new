@@ -3,6 +3,7 @@ package com.crmnew.orders;
 import com.crmnew.catalog.*;
 import com.crmnew.contacts.*;
 import com.crmnew.sales.*;
+import com.crmnew.tracking.StockTrackingService;
 import com.crmnew.invoices.*;
 import com.crmnew.salesreturns.SalesReturnService;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -21,7 +22,7 @@ import static com.crmnew.orders.SalesOrder.State;
 import static com.crmnew.orders.SalesOrderService.Action;
 
 @DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=create-drop", "spring.flyway.enabled=false"})
-@Import({SalesOrderService.class, SaleService.class, CatalogService.class, InvoiceService.class, SalesReturnService.class})
+@Import({SalesOrderService.class, SaleService.class, CatalogService.class, InvoiceService.class, SalesReturnService.class, StockTrackingService.class})
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class SalesOrderWorkflowTest {

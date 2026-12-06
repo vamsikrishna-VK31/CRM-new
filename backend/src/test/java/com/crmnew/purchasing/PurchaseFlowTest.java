@@ -19,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
@@ -32,16 +34,19 @@ class PurchaseFlowTest {
     @Autowired PurchaseService purchases;
     @Autowired PurchaseReturnService returns;
     @Autowired PurchaseReceiptService receipts;
+    @Autowired SupplierSettlementService settlements;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired CatalogService catalog;
     @Autowired StockMovementRepository movements;
     @Autowired ProductRepository products;
     @Autowired MockMvc mvc;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
 
     @Test
     void anonymousUsersCannotReadVendorOrPurchaseData() throws Exception {
         mvc.perform(get("/api/vendors")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/purchases")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/supplier-settlements")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -238,12 +243,121 @@ class PurchaseFlowTest {
         jdbc.update("update crm_purchase_order set status='RECEIVED', received_at=CURRENT_TIMESTAMP, received_by='admin' where id=?",id);
         var legacy=receipts.list(id,0,25).getContent().getFirst();
         assertTrue(legacy.legacy());
+        assertEquals(new BigDecimal("30.00"), settlements.get(id, 0, 25).receivedCost());
         assertNull(legacy.reference());
         assertEquals(3,legacy.lines().getFirst().quantity());
         assertEquals(3,purchases.detail(id).lines().getFirst().returnableQuantity());
         returns.post(id,returnRequest("LEGACY-"+shortKey(),product,1),"admin");
         assertEquals(2,purchases.detail(id).lines().getFirst().returnableQuantity());
         assertEquals(2,movements.balance(product,warehouse));
+    }
+
+    @Test
+    void settlementPaysOnlyForReceivedGoodsAndRefundsOnlyCreditFromLinkedReturns() {
+        long product = addProduct();
+        long id = draft("BLR-" + shortKey(), line(product, 5)).order().id();
+        purchases.order(id);
+        String paymentRef = "PAY-" + shortKey();
+        var payment = new SupplierSettlementService.Input(paymentRef, SupplierSettlementService.Type.PAYMENT, new BigDecimal("30.00"));
+        assertConflict(() -> settlements.record(id, payment, "admin"));
+        receipts.receive(id, shipment("BOX-" + shortKey(), product, 3), "admin");
+        var recorded = settlements.record(id, payment, "admin");
+        assertEquals(new BigDecimal("30.00"), recorded.receivedCost());
+        assertEquals(new BigDecimal("0.00"), recorded.outstandingAmount());
+        assertEquals(recorded, settlements.record(id, payment, "different-actor"));
+        assertConflict(() -> settlements.record(id,
+            new SupplierSettlementService.Input(paymentRef, SupplierSettlementService.Type.PAYMENT, new BigDecimal("29.00")), "admin"));
+        long otherId = draft("BLR-" + shortKey(), line(product, 5)).order().id();
+        assertConflict(() -> settlements.record(otherId, payment, "admin"));
+        returns.post(id, returnRequest("RT-" + shortKey(), product, 2), "admin");
+        var credit = settlements.get(id, 0, 25);
+        assertEquals(new BigDecimal("20.00"), credit.returnedCost());
+        assertEquals(new BigDecimal("10.00"), credit.netGoodsCost());
+        assertEquals(new BigDecimal("20.00"), credit.supplierCredit());
+        assertConflict(() -> settlements.record(id, settlementInput(SupplierSettlementService.Type.REFUND, "20.01"), "admin"));
+        var refunded = settlements.record(id, settlementInput(SupplierSettlementService.Type.REFUND, "15.00"), "admin");
+        assertEquals(new BigDecimal("15.00"), refunded.refundedAmount());
+        assertEquals(2, refunded.totalEntries());
+        assertEquals(new BigDecimal("5.00"), refunded.supplierCredit());
+
+        purchases.receive(id, "admin");
+        assertEquals(new BigDecimal("15.00"), settlements.get(id, 0, 1).outstandingAmount());
+        var older = settlements.get(id, 1, 1);
+        assertEquals(2, older.totalEntries());
+        assertEquals(paymentRef.toUpperCase(java.util.Locale.ROOT), older.entries().getFirst().reference());
+        assertTrue(settlements.orders(0, 100).getContent().stream().anyMatch(it -> it.orderId() == id && "Test supplier".equals(it.vendor())));
+        assertFalse(settlements.orders(0, 100).getContent().stream().anyMatch(it -> it.orderId() == otherId));
+    }
+
+    @Test
+    void concurrentSupplierPaymentAttemptsCannotOverpay() throws Exception {
+        long id = draft("BLR-" + shortKey(), line(addProduct(), 5)).order().id();
+        purchases.order(id);
+        purchases.receive(id, "admin");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var ready = new CountDownLatch(2);
+            var start = new CountDownLatch(1);
+            java.util.concurrent.Callable<HttpStatus> pay = () -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Payment start not signalled");
+                try {
+                    settlements.record(id, settlementInput(SupplierSettlementService.Type.PAYMENT, "35.00"), "admin");
+                    return HttpStatus.OK;
+                } catch (ResponseStatusException ex) {
+                    return HttpStatus.valueOf(ex.getStatusCode().value());
+                }
+            };
+            var first = pool.submit(pay);
+            var second = pool.submit(pay);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(java.util.Set.of(HttpStatus.OK, HttpStatus.CONFLICT),
+                java.util.Set.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)));
+        }
+        var saved = settlements.get(id, 0, 25);
+        assertEquals(1, saved.totalEntries());
+        assertEquals(new BigDecimal("15.00"), saved.outstandingAmount());
+    }
+
+    @Test
+    void accountantCanRecordSettlementWithoutPurchasingWriteAccessAndManagerCanOnlyRead() throws Exception {
+        long id = draft("BLR-" + shortKey(), line(addProduct(), 5)).order().id();
+        purchases.order(id);
+        purchases.receive(id, "admin");
+        String admin = bearer("admin", "integration-password");
+        String accountant = registerRole(admin, "ACCOUNTANT");
+        String manager = registerRole(admin, "MANAGER");
+        String inventory = registerRole(admin, "INVENTORY_MANAGER");
+        String path = "/api/supplier-settlements/" + id;
+        String request = mapper.writeValueAsString(settlementInput(SupplierSettlementService.Type.PAYMENT, "10.00"));
+        mvc.perform(get("/api/supplier-settlements").header("Authorization", accountant)).andExpect(status().isOk());
+        mvc.perform(post(path).contentType("application/json").content(request).header("Authorization", accountant))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.paidAmount").value(10));
+        mvc.perform(post("/api/purchases/" + id + "/receive").header("Authorization", accountant)).andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", manager)).andExpect(status().isOk());
+        mvc.perform(post(path).contentType("application/json").content(request).header("Authorization", manager))
+            .andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", inventory)).andExpect(status().isForbidden());
+    }
+
+    private String registerRole(String admin, String role) throws Exception {
+        String username = "settlement-" + shortKey();
+        String password = "SettlementIntegrationPassword";
+        String input = mapper.writeValueAsString(java.util.Map.of("username", username, "password", password, "role", role));
+        mvc.perform(post("/api/admin/accounts").contentType("application/json").content(input).header("Authorization", admin))
+            .andExpect(status().isCreated());
+        return bearer(username, password);
+    }
+
+    private String bearer(String username, String password) throws Exception {
+        String input = mapper.writeValueAsString(java.util.Map.of("username", username, "password", password));
+        var response = mvc.perform(post("/api/auth/login").contentType("application/json").content(input))
+            .andExpect(status().isOk()).andReturn();
+        return "Bearer " + mapper.readTree(response.getResponse().getContentAsByteArray()).get("token").asText();
+    }
+
+    private SupplierSettlementService.Input settlementInput(SupplierSettlementService.Type type, String amount) {
+        return new SupplierSettlementService.Input("CASH-" + shortKey(), type, new BigDecimal(amount));
     }
 
     private static PurchaseReceiptService.Input shipment(String reference,long product,long quantity) {

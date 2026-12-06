@@ -46,5 +46,47 @@ single-business deployment. Never point an unreviewed release at live credential
 - Verify load, monitoring/alert routing, independent accessibility checks and legal/business requirements
   for invoices/credits, payroll, and financial reporting. Demo internal documents are not GST/IRN e-invoices.
 
+## Synthetic PostgreSQL restore rehearsal
+
+Use a disposable local PostgreSQL cluster containing **synthetic data only**. Do not use an SSH
+tunnel, port forward, proxy to a shared database, or production/staging credentials or data. Use
+matching PostgreSQL server/client major versions and install `psql`, `pg_dump`, and `pg_restore`.
+This script is Linux-oriented and uses Bash and GNU `stat`.
+
+1. Create two separate scratch databases in the same local cluster, such as
+   `crm_rehearsal_source` and `crm_rehearsal_target`. Give the rehearsal role read access to
+   the source and ownership of the empty target. Let the app migrate only the source, then
+   seed synthetic sales, a posted credit, a payment, stock across two warehouses, tracked stock,
+   an expense and a supplier return. Stop the app and all writers to the source. Use the default,
+   untouched `public` schema on the target; do not run Flyway against the target before restoring.
+2. Put the disposable role's password in an operator-owned file, mode `0600`, with entries for
+   `127.0.0.1` and both exact database names. Do not commit that file or paste it into shell history.
+3. Validate the invocation and then execute the rehearsal (adjust the local port and role):
+
+   ```bash
+   ./ops/verify-postgres-restore.sh --dry-run 55443 crm_rehearsal_source crm_rehearsal_target crmtest
+   CRM_REHEARSAL_PGPASS=/absolute/path/to/rehearsal.pgpass \
+     ./ops/verify-postgres-restore.sh 55443 crm_rehearsal_source crm_rehearsal_target crmtest
+   ```
+
+   Dry run only checks arguments; it does not connect or prove target emptiness. Execution
+   requires literal loopback and scratch names, verifies both database identities, checks target
+   emptiness twice and restores in one transaction, with no drop/clean/create flags. Keep the
+   target reserved for this operation; do not allow other writers or connections during the test.
+   It compares counts, sales/credits/receipts/receivables, expenses, bank credits, supplier
+   returns and settlements, per-location stock, tracked receipt and delivery allocations, and Flyway history. Any mismatch fails.
+   A failed post-restore comparison leaves the scratch target available for investigation;
+   select a fresh empty target for any retry. The temporary archive is mode-private and removed
+   when the process exits normally or handles an interrupt.
+4. Save the pass/fail result and elapsed time in your release record. Start the app against
+   the restored scratch DB separately and confirm readiness, dashboard balances, invoice and
+   payment history, and warehouse stock. Judge those timings against the agreed recovery targets.
+
+This is a logical `public`-schema restore and a sample reconciliation, not a byte-for-byte
+comparison or proof of application recovery. It deliberately omits ownership and grants,
+globals/roles, external files, replica recovery and point-in-time restore. Your dedicated
+staging acceptance must separately validate those items, least-privilege grants, TLS,
+monitoring, the actual backup service, and recovery targets.
+
 References: [Spring Boot health endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)
 and [NGINX rate limiting](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html).

@@ -1,0 +1,193 @@
+package com.crmnew.tracking;
+
+import com.crmnew.catalog.*;
+import com.crmnew.contacts.*;
+import com.crmnew.orders.SalesOrderService;
+import com.crmnew.orders.SalesOrder.State;
+import com.crmnew.sales.*;
+import com.crmnew.salesreturns.SalesReturnService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.*;
+
+import static org.assertj.core.api.Assertions.*;
+
+@DataJpaTest(properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})
+@Import({SalesOrderService.class,SaleService.class,CatalogService.class,StockTrackingService.class,SalesReturnService.class})
+@ImportAutoConfiguration(JacksonAutoConfiguration.class)
+@Transactional(propagation=Propagation.NOT_SUPPORTED)
+class TrackedSalesWorkflowTest {
+    @Autowired SalesOrderService orders;
+    @Autowired SaleService sales;
+    @Autowired SaleRepository saleRows;
+    @Autowired SalesReturnService returns;
+    @Autowired ProductRepository products;
+    @Autowired ContactRepository contacts;
+    @Autowired CatalogService catalog;
+    @Autowired StockTrackingService tracking;
+    @Autowired StockTraceRepository traces;
+    @Autowired StockMovementRepository ledger;
+
+    @Test
+    void lotOptionsAreScopedAndARealDeliveryIssuesTheExactLedgerAndTraceOnce() {
+        String warehouse=reference();
+        Product lot=product(Product.TrackingMode.LOT);
+        Product other=product(Product.TrackingMode.LOT);
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        long a=receive(lot,warehouse,"A",3,today.plusDays(1));
+        long b=receive(lot,warehouse,"B",4,null);
+        long expired=receive(lot,warehouse,"EXPIRED",2,today.minusDays(1));
+        long backup=receive(lot,"BACKUP","BACKUP",2,null);
+        long alien=receive(other,warehouse,"OTHER",7,null);
+        long customer=customer();
+        var order=ordered(customer,warehouse,new SalesOrderService.Items(lot.id,5));
+        var line=order.lines().getFirst();
+        assertThat(line.trackingMode()).isEqualTo(Product.TrackingMode.LOT);
+        assertThat(orders.allocationOptions(order.order().id(),line.id(),0,1).totalPages()).isEqualTo(2);
+        assertThat(orders.allocationOptions(order.order().id(),line.id(),0,10).content())
+                .extracting(StockTrackingService.AllocationOption::identityId).containsExactly(a,b);
+        var foreign=ordered(customer,warehouse,new SalesOrderService.Items(other.id,5));
+        fails(404,()->orders.allocationOptions(order.order().id(),foreign.lines().getFirst().id(),0,10));
+        fails(409,()->deliver(order));
+        fails(409,()->deliver(order,allocation(line.id(),a,4)));
+        fails(400,()->deliver(order,allocation(line.id(),alien,5)));
+        fails(409,()->deliver(order,allocation(line.id(),expired,1),allocation(line.id(),b,4)));
+        fails(409,()->deliver(order,allocation(line.id(),backup,1),allocation(line.id(),b,4)));
+        fails(400,()->deliver(order,allocation(line.id(),a,1),allocation(line.id(),a,1),allocation(line.id(),b,3)));
+
+        long historicalSales=saleRows.count();
+        long movementCount=ledger.count();
+        var delivered=deliver(order,allocation(line.id(),a,3),allocation(line.id(),b,2));
+        assertThat(delivered.order().state()).isEqualTo(State.DELIVERED);
+        assertThat(delivered.lines().getFirst().allocations()).hasSize(2);
+        assertThat(delivered.lines().getFirst().allocations()).extracting(SalesOrderService.AllocationView::identityId).containsExactly(a,b);
+        assertThat(delivered.lines().getFirst().allocations()).allSatisfy(link->{
+            assertThat(ledger.findById(link.ledgerId()).orElseThrow().quantity).isEqualTo(-link.quantity());
+            assertThat(ledger.findById(link.ledgerId()).orElseThrow().warehouse).isEqualTo(warehouse);
+        });
+        assertThat(saleRows.count()).isEqualTo(historicalSales+1);
+        assertThat(ledger.count()).isEqualTo(movementCount+2);
+        assertThat(ledger.balance(lot.id,warehouse)).isEqualTo(4);
+        assertThat(traces.warehouseTotal(lot.id,warehouse)).isEqualTo(4);
+        assertThat(traces.balance(a,warehouse)).isZero();
+        assertThat(traces.balance(b,warehouse)).isEqualTo(2);
+        assertThat(orders.get(order.order().id()).lines().getFirst().allocations()).hasSize(2);
+        long posted=delivered.lines().getFirst().postedSaleId();
+        fails(409,()->returns.post(new SalesReturnService.PostReturn(posted,1,reference(),"Tracked goods"),"accountant"));
+        assertThat(returns.totals(posted).getQuantity()).isZero();
+        fails(409,()->deliver(order,allocation(line.id(),a,3),allocation(line.id(),b,2)));
+        assertThat(saleRows.count()).isEqualTo(historicalSales+1);
+    }
+
+    @Test
+    void aLaterLineFailureRollsBackSerialReleaseAndTrackedSale() {
+        String warehouse=reference();
+        Product serial=product(Product.TrackingMode.SERIAL);
+        long id=receive(serial,warehouse,"SER-1",1,null);
+        long nextSerial=receive(serial,warehouse,"SER-2",1,null);
+        Product regular=product(Product.TrackingMode.NONE);
+        long customer=customer();
+        var order=ordered(customer,warehouse,new SalesOrderService.Items(serial.id,2),new SalesOrderService.Items(regular.id,1));
+        long line=order.lines().getFirst().id();
+        long count=saleRows.count(),movementCount=ledger.count();
+        fails(400,()->deliver(order,allocation(line,id,2)));
+        fails(409,()->sales.post(new SaleService.SaleInput(reference(),customer,serial.id,warehouse,1),"sales"));
+        fails(409,()->deliver(order,allocation(line,id,1),allocation(line,nextSerial,1)));
+        assertThat(saleRows.count()).isEqualTo(count);
+        assertThat(ledger.count()).isEqualTo(movementCount);
+        assertThat(traces.balance(id,warehouse)).isEqualTo(1);
+        assertThat(traces.balance(nextSerial,warehouse)).isEqualTo(1);
+        assertThat(orders.get(order.order().id()).order().state()).isEqualTo(State.ORDERED);
+        assertThat(orders.get(order.order().id()).lines()).allSatisfy(l->assertThat(l.allocations()).isEmpty());
+        catalog.move(new CatalogService.StockInput(regular.id,warehouse,1,CatalogService.Direction.IN,reference()),"inventory");
+        var success=deliver(order,allocation(line,id,1),allocation(line,nextSerial,1));
+        assertThat(success.order().state()).isEqualTo(State.DELIVERED);
+        assertThat(success.lines().getFirst().allocations()).hasSize(2);
+        assertThat(success.lines().getLast().allocations()).isEmpty();
+        assertThat(ledger.balance(serial.id,warehouse)).isZero();
+        assertThat(traces.total(id)).isZero();
+        assertThat(ledger.balance(regular.id,warehouse)).isZero();
+        assertThat(saleRows.count()).isEqualTo(count+2);
+    }
+
+    @Test
+    void simultaneousDifferentCustomersCannotAllocateTheSameSerial() throws Exception {
+        String warehouse=reference();
+        Product serial=product(Product.TrackingMode.SERIAL);
+        long serialId=receive(serial,warehouse,"SHARED-SERIAL",1,null);
+        var first=ordered(customer(),warehouse,new SalesOrderService.Items(serial.id,1));
+        var second=ordered(customer(),warehouse,new SalesOrderService.Items(serial.id,1));
+        long before=saleRows.count();
+        var ready=new CountDownLatch(2);
+        var gate=new CountDownLatch(1);
+        try (var workers=Executors.newFixedThreadPool(2)){
+            var f=workers.submit(()->compete(first,serialId,ready,gate));
+            var s=workers.submit(()->compete(second,serialId,ready,gate));
+            boolean bothReady=ready.await(4,TimeUnit.SECONDS);
+            gate.countDown();
+            assertThat(bothReady).isTrue();
+            assertThat(List.of(f.get(10,TimeUnit.SECONDS),s.get(10,TimeUnit.SECONDS))).containsExactlyInAnyOrder(200,409);
+        }
+        assertThat(saleRows.count()).isEqualTo(before+1);
+        assertThat(traces.total(serialId)).isZero();
+        assertThat(ledger.balance(serial.id,warehouse)).isZero();
+        assertThat(List.of(orders.get(first.order().id()).order().state(),orders.get(second.order().id()).order().state()))
+                .containsExactlyInAnyOrder(State.DELIVERED,State.ORDERED);
+    }
+
+    private int compete(SalesOrderService.OrderDetail order,long serialId,CountDownLatch ready,CountDownLatch gate) throws InterruptedException {
+        ready.countDown();
+        if(!gate.await(6,TimeUnit.SECONDS))throw new IllegalStateException("Thread never received start gate");
+        try{
+            deliver(order,allocation(order.lines().getFirst().id(),serialId,1));
+            return 200;
+        }catch(ResponseStatusException expected){
+            return expected.getStatusCode().value();
+        }
+    }
+
+    private SalesOrderService.OrderDetail ordered(long customer,String warehouse,SalesOrderService.Items... lines){
+        var quote=orders.quote(new SalesOrderService.QuoteRequest(customer,warehouse,List.of(lines)),"sales");
+        long id=quote.order().id();
+        orders.approve(id,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager");
+        return orders.transition(id,SalesOrderService.Action.ORDER,"sales");
+    }
+    private SalesOrderService.OrderDetail deliver(SalesOrderService.OrderDetail order,SalesOrderService.AllocationInput... rows){
+        return orders.deliverOrder(order.order().id(),new SalesOrderService.DeliveryRequest(List.of(rows)),"sales");
+    }
+    private SalesOrderService.AllocationInput allocation(long line,long identity,long quantity){
+        return new SalesOrderService.AllocationInput(line,identity,quantity);
+    }
+    private Product product(Product.TrackingMode mode){
+        Product p=new Product();p.sku=reference();p.name=p.sku;
+        p.unitPrice=new BigDecimal("25.00");p.unitCost=new BigDecimal("9.00");p.taxRate=new BigDecimal("18.00");
+        products.saveAndFlush(p);
+        if(mode!=Product.TrackingMode.NONE)tracking.enable(p.id,new StockTrackingService.ModeInput(mode));
+        return p;
+    }
+    private long receive(Product p,String warehouse,String code,long quantity,LocalDate expires){
+        var identity=tracking.register(p.id,new StockTrackingService.IdentityInput(code,expires),"inventory");
+        tracking.post(identity.id(),new StockTrackingService.MoveInput(StockTrackingService.Operation.IN,warehouse,null,quantity,reference()),"inventory");
+        return identity.id();
+    }
+    private long customer(){
+        var c=new Contact();c.kind=Contact.Kind.CUSTOMER;c.name="Tracked inventory customer";contacts.saveAndFlush(c);return c.id;
+    }
+    private static String reference(){return UUID.randomUUID().toString().toUpperCase(Locale.ROOT);}
+    private void fails(int code,org.assertj.core.api.ThrowableAssert.ThrowingCallable action){
+        assertThatThrownBy(action).isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(code));
+    }
+}

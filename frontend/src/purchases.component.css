@@ -34,3 +34,7 @@
 .purchase-return-form { padding:.8rem 0; display:grid; gap:.65rem; }
 .purchase-return-form p { margin:.25rem 0; }
 .purchase-return summary { cursor:pointer; white-space:nowrap; }
+.receipt-intake-line{grid-column:1/-1;display:grid;gap:.55rem}
+.receipt-intake-line>label{max-width:18rem}
+.receipt-intake-line p{color:var(--muted);font-size:.85rem}
+.receipt-allocation{align-items:end;max-width:42rem;margin:.2rem 0}

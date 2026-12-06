@@ -8,6 +8,7 @@ import com.crmnew.contacts.Contact;
 import com.crmnew.contacts.ContactRepository;
 import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleService;
+import com.crmnew.tracking.StockTrackingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.data.domain.PageRequest;
@@ -37,7 +38,14 @@ public class SalesOrderService {
     public record OrderSummary(long id, Long version, int revisionNumber, String reference, long customerId, String warehouse, State state,
                                BigDecimal subtotal, BigDecimal tax, BigDecimal total, Instant createdAt, Instant updatedAt) {}
     public record LineView(long id, int lineNumber, long productId, String sku, String productName, long quantity,
-                           BigDecimal unitPrice, BigDecimal taxRate, BigDecimal discount, BigDecimal subtotal, BigDecimal tax, BigDecimal total, Long postedSaleId) {}
+                           BigDecimal unitPrice, BigDecimal taxRate, BigDecimal discount, BigDecimal subtotal, BigDecimal tax, BigDecimal total,
+                           Long postedSaleId,Product.TrackingMode trackingMode,List<AllocationView> allocations) {
+        public LineView { allocations=allocations==null?List.of():List.copyOf(allocations); }
+    }
+    public record AllocationView(long identityId,String code,long quantity,long ledgerId){}
+    public record AllocationInput(@NotNull @Positive Long lineId,@NotNull @Positive Long identityId,@Min(1) @Max(1_000_000_000L) long quantity){}
+    public record DeliveryRequest(@Size(max=1000) List<@NotNull @Valid AllocationInput> allocations){}
+    public record AllocationPage(List<StockTrackingService.AllocationOption> content,int number,int size,long totalElements,int totalPages){}
     public record OrderDetail(OrderSummary order, List<LineView> lines) {}
     public record OrderPage(List<OrderSummary> content, int number, int size, long totalElements, int totalPages) {}
 
@@ -53,9 +61,12 @@ public class SalesOrderService {
     private final SaleService sales;
     private final QuoteRevisionRepository revisions;
     private final ObjectMapper mapper;
+    private final StockTrackingService tracking;
+    private final SalesOrderStockAllocationRepository stockAllocations;
 
     public SalesOrderService(SalesOrderRepository orders, SalesOrderLineRepository lines, ContactRepository contacts,
-                             ProductRepository products, SaleService sales, QuoteRevisionRepository revisions, ObjectMapper mapper) {
+                             ProductRepository products, SaleService sales, QuoteRevisionRepository revisions, ObjectMapper mapper,
+                             StockTrackingService tracking, SalesOrderStockAllocationRepository stockAllocations) {
         this.orders = orders;
         this.lines = lines;
         this.contacts = contacts;
@@ -63,6 +74,8 @@ public class SalesOrderService {
         this.sales = sales;
         this.revisions = revisions;
         this.mapper = mapper;
+        this.tracking=tracking;
+        this.stockAllocations=stockAllocations;
     }
 
     @Transactional(readOnly = true)
@@ -236,15 +249,35 @@ public class SalesOrderService {
 
     private Instant instant(){return Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);}
 
+    @Transactional(readOnly=true)
+    public AllocationPage allocationOptions(long id,long lineId,int page,int size){
+        var order=orders.findById(id).orElseThrow(()->fail(NOT_FOUND,"Order not found."));
+        if(order.state!=State.ORDERED)throw fail(CONFLICT,"Allocation options are only available for an order awaiting delivery.");
+        var line=lines.findById(lineId).filter(l->Objects.equals(l.orderId,order.id))
+                .orElseThrow(()->fail(NOT_FOUND,"This line does not belong to the order."));
+        var result=tracking.availableForAllocation(line.productId,order.warehouse,page,size);
+        return new AllocationPage(result.getContent(),result.getNumber(),result.getSize(),result.getTotalElements(),result.getTotalPages());
+    }
+
+    @Transactional
+    public OrderDetail deliverOrder(long id,DeliveryRequest request,String actor){
+        List<AllocationInput> selection=request==null||request.allocations()==null?List.of():request.allocations();
+        return transitionWithSelections(id,Action.DELIVER,selection,actor);
+    }
+
     @Transactional
     public OrderDetail transition(long id, Action action, String actor) {
+        return transitionWithSelections(id,action,List.of(),actor);
+    }
+
+    private OrderDetail transitionWithSelections(long id,Action action,List<AllocationInput> selection,String actor){
         var order = orders.lockById(id).orElseThrow(() -> fail(NOT_FOUND, "Order not found."));
         var orderLines = lines.findByOrderIdOrderByLineNumberAsc(id);
         State next = switch (action) {
             case ORDER -> require(order.state, State.APPROVED, State.ORDERED);
             case DELIVER -> {
                 require(order.state, State.ORDERED, State.DELIVERED);
-                deliver(order, orderLines, actor);
+                deliver(order, orderLines, selection, actor);
                 yield State.DELIVERED;
             }
             case CANCEL -> {
@@ -261,7 +294,7 @@ public class SalesOrderService {
         return toDetail(order, orderLines);
     }
 
-    private void deliver(SalesOrder order, List<SalesOrderLine> orderLines, String actor) {
+    private void deliver(SalesOrder order, List<SalesOrderLine> orderLines,List<AllocationInput> selections,String actor) {
         if (orderLines.isEmpty() || orderLines.stream().anyMatch(line -> line.postedSaleId != null)) {
             throw fail(CONFLICT, "Order line records are not available for delivery.");
         }
@@ -275,10 +308,24 @@ public class SalesOrderService {
                 throw fail(CONFLICT, "Quoted price, cost or tax changed for " + line.sku + ". Cancel and quote again to continue.");
             }
         }
+        var byLine=validateAllocations(selections,orderLines,locked);
+        var issuedRows=new ArrayList<SalesOrderStockAllocation>();
         for (var line : orderLines) {
             String reference = String.format(Locale.ROOT, "CRMORD:%d:%d", order.id, line.lineNumber);
-            Sale posted = sales.postQuoted(new SaleService.SaleInput(reference, order.customerId, line.productId,
-                    order.warehouse, line.quantity), line.discount, actor);
+            var saleInput=new SaleService.SaleInput(reference, order.customerId, line.productId,order.warehouse,line.quantity);
+            Sale posted;
+            var selected=byLine.getOrDefault(line.id,List.of());
+            if(selected.isEmpty()){
+                posted=sales.postQuoted(saleInput,line.discount,actor);
+            }else{
+                var result=sales.postQuotedTracked(saleInput,line.discount,selected,actor);
+                posted=result.sale();
+                for(var allocated:result.allocations()){
+                    var row=new SalesOrderStockAllocation();
+                    row.orderLineId=line.id;row.identityId=allocated.identityId();row.code=allocated.code();
+                    row.quantity=allocated.quantity();row.ledgerId=allocated.ledgerId();issuedRows.add(row);
+                }
+            }
             if (line.total.compareTo(posted.total) != 0 || line.tax.compareTo(posted.tax) != 0
                     || line.subtotal.compareTo(posted.subtotal) != 0 || line.unitCost.compareTo(posted.unitCost) != 0
                     || line.discount.compareTo(posted.discount) != 0) {
@@ -287,6 +334,35 @@ public class SalesOrderService {
             line.postedSaleId = posted.id;
         }
         lines.saveAllAndFlush(orderLines);
+        if(!issuedRows.isEmpty())stockAllocations.saveAllAndFlush(issuedRows);
+    }
+
+    private Map<Long,List<StockTrackingService.IssueAllocation>> validateAllocations(
+           List<AllocationInput> input,List<SalesOrderLine> orderLines,Map<Long,Product> locked){
+        if(input.size()>1000)throw fail(BAD_REQUEST,"At most 1000 lot or serial allocations can be posted at once.");
+        var lineIds=new HashSet<Long>();
+        for(var line:orderLines)lineIds.add(line.id);
+        var seen=new HashSet<Long>();
+        var matches=new HashMap<Long,List<StockTrackingService.IssueAllocation>>();
+        for(var selected:input){
+            if(selected==null||selected.lineId()==null||!lineIds.contains(selected.lineId())||selected.identityId()==null
+                  ||selected.identityId()<1||selected.quantity()<1||selected.quantity()>1_000_000_000L)
+                throw fail(BAD_REQUEST,"Each allocation must name an actual order line, identity and valid quantity.");
+            if(!seen.add(selected.identityId()))throw fail(BAD_REQUEST,"Choose each identity only once in an order.");
+            matches.computeIfAbsent(selected.lineId(),key->new ArrayList<>())
+                    .add(new StockTrackingService.IssueAllocation(selected.identityId(),selected.quantity()));
+        }
+        for(var line:orderLines){
+            var allocated=matches.getOrDefault(line.id,List.of());
+            var mode=locked.get(line.productId).trackingMode;
+            if(mode==Product.TrackingMode.NONE&&!allocated.isEmpty())
+                throw fail(BAD_REQUEST,"A non-tracked order line cannot have an identity allocation: "+line.sku);
+            if(mode!=Product.TrackingMode.NONE&&allocated.stream().mapToLong(StockTrackingService.IssueAllocation::quantity).sum()!=line.quantity)
+                throw fail(CONFLICT,"Allocate the exact quantity of lot or serial stock for "+line.sku+" before delivery.");
+            if(mode==Product.TrackingMode.SERIAL&&allocated.stream().anyMatch(a->a.quantity()!=1))
+                throw fail(BAD_REQUEST,"Each allocated serial must have quantity one: "+line.sku);
+        }
+        return matches;
     }
 
     private void lockCustomer(long id) {
@@ -296,7 +372,7 @@ public class SalesOrderService {
     private Map<Long, Product> lockProducts(Collection<Long> ids) {
         var result = new HashMap<Long, Product>();
         for (long id : ids.stream().sorted().toList()) {
-            Product product = products.lockById(id).orElseThrow(() -> fail(NOT_FOUND, "Product #" + id + " was not found."));
+            Product product = org.hibernate.Hibernate.unproxy(products.lockById(id).orElseThrow(() -> fail(NOT_FOUND, "Product #" + id + " was not found.")),Product.class);
             if (!product.active) throw fail(CONFLICT, "Product " + product.sku + " is inactive.");
             result.put(id, product);
         }
@@ -319,9 +395,18 @@ public class SalesOrderService {
     }
 
     private OrderDetail toDetail(SalesOrder order, List<SalesOrderLine> items) {
+        var modes=new HashMap<Long,Product.TrackingMode>();
+        products.findAllById(items.stream().map(line->line.productId).distinct().toList())
+                .forEach(p->{var actual=org.hibernate.Hibernate.unproxy(p,Product.class);modes.put(actual.id,actual.trackingMode);});
+        var issued=new HashMap<Long,List<AllocationView>>();
+        if(items.stream().anyMatch(line->line.postedSaleId!=null)){
+            for(var row:stockAllocations.findByOrderLineIdInOrderByIdAsc(items.stream().map(line->line.id).toList()))
+                issued.computeIfAbsent(row.orderLineId,id->new ArrayList<>())
+                       .add(new AllocationView(row.identityId,row.code,row.quantity,row.ledgerId));
+        }
         return new OrderDetail(summarize(order), items.stream().map(line -> new LineView(line.id, line.lineNumber,
                 line.productId, line.sku, line.productName, line.quantity, line.unitPrice, line.taxRate, line.discount,
-                line.subtotal, line.tax, line.total, line.postedSaleId)).toList());
+                line.subtotal, line.tax, line.total, line.postedSaleId,modes.get(line.productId),issued.getOrDefault(line.id,List.of()))).toList());
     }
 
     private OrderSummary summarize(SalesOrder order) {

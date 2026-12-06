@@ -81,6 +81,14 @@ public class WarehouseService {
         }
     }
 
+    /** Strict warehouse check for identified intake; legacy bulk movements do not call it. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void requireActiveForReceipt(String value){
+        var warehouse=warehouses.lockForRead(code(value))
+            .orElseThrow(()->error(HttpStatus.CONFLICT,"Tracked receipts require a registered warehouse"));
+        if(!warehouse.active)throw error(HttpStatus.CONFLICT,"Tracked receipts require an active warehouse");
+    }
+
     private static void apply(Warehouse w, WarehouseInput input) {
         w.name = input.name().trim();
         w.location = input.location().trim();

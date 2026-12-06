@@ -1,0 +1,100 @@
+<section class="panel" aria-labelledby="supplier-orders">
+  <header class="panel-head"><div><h2 id="supplier-orders">Purchase orders</h2><p>Manually record payments already sent and cash refunds already received. CRM does not transfer money.</p></div></header>
+  <div class="body">
+    <form class="actions" (ngSubmit)="findOrder()">
+      <label for="settlement-order-id">Purchase order ID</label>
+      <input id="settlement-order-id" name="orderId" inputmode="numeric" [(ngModel)]="orderId" [disabled]="saving()||!!pending()" />
+      <button mat-stroked-button type="submit" [disabled]="loading()||saving()||!!pending()">Open settlement</button>
+    </form>
+    @if(listing()){<p role="status">Loading purchase orders…</p>}
+    @else if(listError()){<p role="alert">{{listError()}}</p><button mat-button type="button" (click)="loadOrders()">Retry order list</button>}
+    @else if(!orders().length){<p>No purchase orders on this page.</p>}
+    @else {
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Order</th><th scope="col">Supplier</th><th scope="col">Status</th><th scope="col">Settlement</th></tr></thead>
+        <tbody>@for(order of orders();track order.orderId){
+          <tr><td>{{order.reference || ('#'+order.orderId)}}</td><td>{{order.vendor}}</td><td>{{order.status}}</td>
+            <td><button mat-button type="button" (click)="open(order.orderId)" [disabled]="loading()||saving()||!!pending()" [attr.aria-label]="'View settlement for purchase order '+order.orderId">View settlement</button></td></tr>
+        }</tbody>
+      </table></div>
+      <div class="actions">
+        <button mat-button type="button" (click)="move(-1)" [disabled]="page()===0">Previous</button>
+        <span>Page {{page()+1}}</span>
+        <button mat-button type="button" (click)="move(1)" [disabled]="!hasNext()">Next</button>
+      </div>
+    }
+    @if(loading()){<p role="status">Loading settlement…</p>}
+    @if(detailError()){<p role="alert">{{detailError()}}</p>}
+  </div>
+</section>
+@if(snapshot();as current){
+  <section class="panel" aria-labelledby="supplier-summary">
+    <header class="panel-head"><div><h2 id="supplier-summary">Settlement for order #{{current.orderId}}</h2><p>Costs are based on received goods, before tax. Returns reduce the goods cost; a supplier credit is not a refund until cash is received and recorded.</p></div>
+      <button mat-button type="button" (click)="open(current.orderId)" [disabled]="saving()||!!pending()">Reload settlement</button>
+    </header>
+    <dl class="balance-grid">
+      <div class="balance"><dt>Payable to supplier</dt><dd>{{current.outstandingAmount | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Supplier credit</dt><dd>{{current.supplierCredit | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Received goods cost</dt><dd>{{current.receivedCost | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Returned goods cost</dt><dd>{{current.returnedCost | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Net received goods cost</dt><dd>{{current.netGoodsCost | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Payments recorded</dt><dd>{{current.paidAmount | currency:'INR'}}</dd></div>
+      <div class="balance"><dt>Cash refunds recorded</dt><dd>{{current.refundedAmount | currency:'INR'}}</dd></div>
+    </dl>
+    <div class="body">
+      @if(notice()){<p role="status">{{notice()}}</p>}
+      @if(canRecord){
+        @if(pending();as draft){
+          <div class="review" aria-labelledby="review-settlement">
+            <h3 id="review-settlement">Confirm manual entry</h3>
+            <p>{{draft.type==='PAYMENT'?'Payment already sent':'Cash refund already received'}}: <strong>{{draft.amount | currency:'INR'}}</strong>, reference <strong>{{draft.reference}}</strong>.</p>
+            <p>Confirm only after the money has moved outside CRM.</p>
+            @if(formError()){<p role="alert">{{formError()}}</p>}
+            <div class="actions">
+              <button mat-flat-button type="button" (click)="record()" [disabled]="saving()">{{saving()?'Recording…':retryRequired()?'Retry same reference':'Confirm record'}}</button>
+              @if(retryRequired()){<button mat-button type="button" (click)="abandonRetry()" [disabled]="saving()">Reload history instead</button>}
+              @else {<button mat-button type="button" (click)="clearReview()" [disabled]="saving()">Cancel</button>}
+            </div>
+          </div>
+        } @else if(current.outstandingAmount>0 || current.supplierCredit>0){
+          <form class="workspace-form" (ngSubmit)="review()">
+            <h3>Record a payment or cash refund</h3>
+            <div class="fields">
+              <label>Entry type<select name="kind" [(ngModel)]="type">
+                <option value="PAYMENT" [disabled]="current.outstandingAmount<=0">Payment sent</option>
+                <option value="REFUND" [disabled]="current.supplierCredit<=0">Cash refund received</option>
+              </select></label>
+              <label>Amount (INR)<input name="amount" inputmode="decimal" autocomplete="off" [(ngModel)]="amount" required /></label>
+              <label>Actual payment or refund reference<input name="reference" maxlength="80" autocomplete="off" [(ngModel)]="reference" required /></label>
+            </div>
+            <p>Available for this entry: {{maxAmount(current) | currency:'INR'}}.</p>
+            @if(formError()){<p role="alert">{{formError()}}</p>}
+            <div><button mat-flat-button type="submit" [disabled]="loadingHistory()">Review entry</button></div>
+          </form>
+        } @else {<p>No payable balance or supplier credit to settle.</p>}
+      } @else {<p>Your access is read-only.</p>}
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="settlement-history">
+    <header class="panel-head"><div><h2 id="settlement-history">Settlement history</h2></div></header>
+    <div class="body">
+      @if(loadingHistory()){<p role="status">Loading history…</p>}
+      @if(historyError()){<p role="alert">{{historyError()}}</p>}
+      @if(current.entries.length){
+        <div class="table-scroll"><table>
+          <thead><tr><th scope="col">Reference</th><th scope="col">Entry</th><th scope="col">Amount</th><th scope="col">Recorded</th><th scope="col">Recorded by</th></tr></thead>
+          <tbody>@for(entry of current.entries;track entry.id){
+            <tr><td>{{entry.reference}}</td><td>{{entry.type==='PAYMENT'?'Payment sent':'Cash refund received'}}</td><td>{{entry.amount|currency:'INR'}}</td><td>{{entry.recordedAt|date:'medium'}}</td><td>{{entry.actor}}</td></tr>
+          }</tbody>
+        </table></div>
+        @if(current.totalEntries>current.entrySize){
+          <div class="actions">
+            <button mat-button type="button" (click)="moveHistory(-1)" [disabled]="loadingHistory()||!!pending()||current.entryPage===0">Previous entries</button>
+            <span>Page {{current.entryPage+1}}</span>
+            <button mat-button type="button" (click)="moveHistory(1)" [disabled]="loadingHistory()||!!pending()||(current.entryPage+1)*current.entrySize>=current.totalEntries">Next entries</button>
+          </div>
+        }
+      } @else {<p>No entries on this page.</p>}
+    </div>
+  </section>
+}

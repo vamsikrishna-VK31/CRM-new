@@ -1,6 +1,8 @@
 package com.crmnew.purchasing;
 
 import jakarta.persistence.*;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "crm_purchase_receipt_line", uniqueConstraints = @UniqueConstraint(columnNames = {"receipt_id", "purchase_line_id"}))
@@ -23,4 +25,8 @@ class PurchaseReceiptLine {
     long quantity;
     @Column(nullable = false, unique = true)
     Long movementId;
+    @OneToMany(mappedBy="line",cascade=CascadeType.PERSIST)
+    @OrderBy("identityId ASC")
+    @org.hibernate.annotations.BatchSize(size=40)
+    List<PurchaseReceiptAllocation> allocations=new ArrayList<>();
 }

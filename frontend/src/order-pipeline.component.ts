@@ -6,12 +6,13 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
+import {DeliveryAllocation, OrderDeliveryAllocationsComponent} from './order-delivery-allocations.component';
 
 type State = 'QUOTATION' | 'APPROVED' | 'ORDERED' | 'DELIVERED' | 'CANCELLED';
 type Action = 'approve' | 'order' | 'deliver' | 'cancel';
 type Page<T> = { content: T[]; totalPages: number; totalElements: number };
 type Header = { id: number; version: number; revisionNumber: number; reference: string; customerId: number; warehouse: string; state: State; subtotal: number; tax: number; total: number; createdAt: string; updatedAt: string };
-type Line = { id: number; lineNumber: number; productId: number; sku: string; productName: string; quantity: number; unitPrice: number; taxRate: number; discount: number; subtotal: number; tax: number; total: number; postedSaleId: number | null };
+type Line = { id: number; lineNumber: number; productId: number; sku: string; productName: string; quantity: number; unitPrice: number; taxRate: number; discount: number; subtotal: number; tax: number; total: number; postedSaleId: number | null; trackingMode?:'NONE'|'LOT'|'SERIAL'; allocations?:{identityId:number;code:string;quantity:number;ledgerId:number}[]|null };
 type Detail = { order: Header; lines: Line[] };
 type DraftLine = { productId: number | null; quantity: number; discount: number | null };
 type Revision = { id: number; revisionNumber: number; orderVersion: number; recordedAt: string; recordedBy: string; snapshot: Detail };
@@ -21,7 +22,7 @@ const PAGE_SIZE = 25;
 
 @Component({
   selector: 'crm-order-pipeline',
-  imports: [FormsModule, CurrencyPipe, DatePipe, MatButtonModule, A11yModule],
+  imports: [FormsModule, CurrencyPipe, DatePipe, MatButtonModule, A11yModule, OrderDeliveryAllocationsComponent],
   templateUrl: './order-pipeline.component.html',
   styleUrl: './order-pipeline.component.css'
 })
@@ -53,6 +54,7 @@ export class OrderPipelineComponent implements OnChanges {
   readonly historyLoading = signal(false);
   readonly selectedRevision = signal<Revision | null>(null);
   readonly pendingAction = signal<Action | null>(null);
+  readonly deliveryAllocations = signal<DeliveryAllocation[] | null>(null);
   readonly listError = signal('');
   readonly detailError = signal('');
   readonly notices = signal('');
@@ -195,13 +197,17 @@ export class OrderPipelineComponent implements OnChanges {
   ask(action: Action): void {
     if (!this.canManage || this.busy()) return;
     this.detailError.set('');
+    this.deliveryAllocations.set(null);
     this.pendingAction.set(action);
   }
 
   proceed(): void {
     const action = this.pendingAction(), header = this.detail()?.order;
     if (!this.canManage || !action || !header || this.busy() || (action === 'approve' && !this.canApprove)) return;
-    this.send('/api/orders/' + header.id + '/' + action, action === 'approve' ? {version: header.version} : {}, result => {
+    const allocations = this.deliveryAllocations();
+    if (action === 'deliver' && allocations === null) return;
+    const body = action === 'approve' ? {version:header.version} : action === 'deliver' ? {allocations} : {};
+    this.send('/api/orders/' + header.id + '/' + action, body, result => {
       this.detail.set(result); this.pendingAction.set(null); this.load();
     });
   }

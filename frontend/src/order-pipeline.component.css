@@ -22,3 +22,4 @@
 .order-history h3 { font-size: .9rem; font-weight: 700; margin: 0; }
 .order-history ul { padding-left: 1.25rem; list-style: disc; font-size: .83rem; color: var(--muted,#475569); }
 .order-modal .form-actions { flex-wrap: wrap; }
+.delivery-trace { margin: .28rem 0 0; padding-left: 1rem; font-size: .8rem; overflow-wrap: anywhere; }

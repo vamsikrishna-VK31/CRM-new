@@ -104,7 +104,9 @@
         }
         @if (!confirmation() && canReceive(data) && !receiptEditor()) {
           <button type="button" mat-stroked-button (click)="startReceipt()" [disabled]="busy()">Record shipment</button>
-          <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">{{data.order.status === 'ORDERED' ? 'Receive all stock' : 'Receive remaining stock'}}</button>
+          @if(canBulkReceive(data)){
+            <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">{{data.order.status === 'ORDERED' ? 'Receive all stock' : 'Receive remaining stock'}}</button>
+          } @else { <small>Tracked lines require registered identities. Use Record shipment.</small> }
         }
       </div>
       @if (canReceive(data) || hasReceived(data)) {
@@ -116,9 +118,34 @@
                 <label>Receipt reference<input name="receiptReference" required maxlength="80" [(ngModel)]="receiptReference"></label>
                 @for(line of data.lines;track line.productId) {
                   @if(line.remainingQuantity > 0) {
-                    <label>{{line.product}} ({{line.sku}}) <small>Up to {{line.remainingQuantity}} units remaining</small>
-                      <input [name]="'received'+line.productId" type="number" min="0" [max]="line.remainingQuantity" step="1" [(ngModel)]="receiptQuantities[line.productId]">
-                    </label>
+                    <fieldset class="purchase-line receipt-intake-line">
+                      <legend>{{line.product}} ({{line.sku}})</legend>
+                      <label>Received units <small>Up to {{line.remainingQuantity}} remaining</small>
+                        <input [name]="'received'+line.productId" type="number" min="0" [max]="line.remainingQuantity" step="1" [(ngModel)]="receiptQuantities[line.productId]">
+                      </label>
+                      @if(tracked(line) && (receiptQuantities[line.productId] ?? 0)>0){
+                        <p>Choose registered {{line.trackingMode==='SERIAL'?'serials':'lots'}} for {{data.order.warehouse}}. Register additional identities in Inventory first.</p>
+                        @for(allocation of receiptAllocations[line.productId]??[];track allocation.key){
+                          <div class="receipt-allocation purchase-fields">
+                            <label>{{line.trackingMode==='SERIAL'?'Serial':'Lot'}} <select [name]="'identity'+allocation.key" [(ngModel)]="allocation.identityId" required>
+                              <option [ngValue]="null">Choose registered identity</option>
+                              @for(identity of identities()[line.productId]??[];track identity.id){<option [ngValue]="identity.id">{{identity.code}}</option>}
+                            </select></label>
+                            @if(line.trackingMode==='LOT'){
+                              <label>Units <input [name]="'quantity'+allocation.key" [(ngModel)]="allocation.quantity" type="number" required min="1" [max]="line.remainingQuantity" step="1"></label>
+                            } @else { <span>1 unit</span> }
+                            <button type="button" mat-button (click)="removeReceiptAllocation(line.productId,allocation.key)" [disabled]="busy()">Remove identity</button>
+                          </div>
+                        }
+                        <div class="purchase-actions">
+                          <button type="button" mat-button (click)="addReceiptAllocation(line)" [disabled]="busy() || (receiptAllocations[line.productId]?.length??0)>=100">Add identity</button>
+                          @if(identityLoading()[line.productId]){ <small role="status">Loading identities…</small> }
+                          @if(canLoadMoreIdentities(line.productId)){
+                            <button type="button" mat-button (click)="moreIdentities(line.productId)" [disabled]="busy() || identityLoading()[line.productId]">Load more identities</button>
+                          }
+                        </div>
+                      }
+                    </fieldset>
                   }
                 }
               </div>
@@ -138,7 +165,13 @@
                 <tbody>@for (row of receipts(); track row.id ?? 'legacy') {
                   <tr><td>{{row.legacy ? 'Legacy full receipt' : row.reference}}</td>
                     <td><details><summary>{{row.lines.length}} product line(s)</summary><ul>
-                    @for(line of row.lines;track line.productId) {<li>{{line.product}} ({{line.quantity}} units) @if(line.movementId){ · Ledger #{{line.movementId}} }</li>}
+                    @for(line of row.lines;track line.productId) {
+                      <li>{{line.product}} ({{line.quantity}} units)
+                        @if(line.allocations.length){
+                          <ul>@for(a of line.allocations;track a.identityId){<li>Identity #{{a.identityId}} · {{a.quantity}} unit(s) · Ledger #{{a.movementId}}</li>}</ul>
+                        } @else if(line.movementId){ · Ledger #{{line.movementId}} }
+                      </li>
+                    }
                     </ul></details></td>
                     <td>{{row.receivedAt ? (row.receivedAt | date:'medium') : '—'}}</td><td>{{row.receivedBy || '—'}}</td></tr>
                 }</tbody>

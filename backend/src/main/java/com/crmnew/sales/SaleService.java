@@ -5,6 +5,8 @@ import jakarta.validation.constraints.*;
 import java.math.*;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.List;
+import com.crmnew.tracking.StockTrackingService;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -14,24 +16,39 @@ import org.springframework.web.server.ResponseStatusException;
 public class SaleService {
  public record SaleInput(@NotBlank @Size(max=80) String reference,@NotNull Long customerId,@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity){}
  public record PaymentInput(@NotBlank @Size(max=80) String reference,@NotNull @DecimalMin("0.01") @Digits(integer=17,fraction=2) BigDecimal amount,@NotNull Payment.Method method){}
- private final SaleRepository sales; private final PaymentRepository payments; private final ProductRepository products; private final ContactRepository contacts; private final CatalogService catalog;
- public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;}
+ public record TrackedPosting(Sale sale,List<StockTrackingService.IssuedAllocation> allocations){}
+ private final SaleRepository sales; private final PaymentRepository payments; private final ProductRepository products; private final ContactRepository contacts; private final CatalogService catalog; private final StockTrackingService tracking;
+ public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog,StockTrackingService tracking){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;this.tracking=tracking;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
- @Transactional public Sale post(SaleInput i,String actor){return postWithDiscount(i,BigDecimal.ZERO,actor);}
+ @Transactional public Sale post(SaleInput i,String actor){return postWithDiscount(i,BigDecimal.ZERO,List.of(),actor).sale();}
  /** Trusted order orchestration only; the public direct-sale request never accepts discounts. */
- @Transactional public Sale postQuoted(SaleInput i,BigDecimal discount,String actor){return postWithDiscount(i,discount,actor);}
- private Sale postWithDiscount(SaleInput i,BigDecimal discount,String actor){
+ @Transactional public Sale postQuoted(SaleInput i,BigDecimal discount,String actor){return postWithDiscount(i,discount,List.of(),actor).sale();}
+ /** Order-only tracked posting. A generic direct sales call still cannot allocate or bypass tracked inventory. */
+ @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+ public TrackedPosting postQuotedTracked(SaleInput i,BigDecimal discount,List<StockTrackingService.IssueAllocation> allocations,String actor){
+  if(allocations==null||allocations.isEmpty()||allocations.size()>1000||allocations.stream().anyMatch(a->a==null||a.quantity()<1||a.quantity()>1_000_000_000L)
+     || allocations.stream().mapToLong(StockTrackingService.IssueAllocation::quantity).sum()!=i.quantity())
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Allocation quantities must exactly match the posted quantity.");
+  return postWithDiscount(i,discount,List.copyOf(allocations),actor);
+ }
+ private TrackedPosting postWithDiscount(SaleInput i,BigDecimal discount,List<StockTrackingService.IssueAllocation> allocations,String actor){
  if(i.quantity()<1||i.quantity()>1000000000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
  contacts.lockByIdAndKind(i.customerId(),Contact.Kind.CUSTOMER).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found"));
- Product p=products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found"));
+ Product p=org.hibernate.Hibernate.unproxy(products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found")),Product.class);
  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
+ if(allocations.isEmpty()&&p.trackingMode!=Product.TrackingMode.NONE)
+  throw new ResponseStatusException(HttpStatus.CONFLICT,"A tracked product must be allocated through order delivery.");
+ if(!allocations.isEmpty()&&p.trackingMode==Product.TrackingMode.NONE)
+  throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A non-tracked product cannot have an identity allocation.");
  BigDecimal gross=money(p.unitPrice.multiply(BigDecimal.valueOf(i.quantity())));
  if(discount==null||discount.scale()>2||discount.signum()<0||discount.compareTo(gross)>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Line discount exceeds the allowed subtotal or precision.");
  Sale s=new Sale();s.reference=i.reference().trim();s.customerId=i.customerId();s.productId=p.id;s.warehouse=i.warehouse().trim().toUpperCase(Locale.ROOT);s.quantity=i.quantity();s.unitPrice=p.unitPrice;s.unitCost=p.unitCost;s.discount=money(discount);s.subtotal=gross.subtract(s.discount);s.tax=money(s.subtotal.multiply(p.taxRate).movePointLeft(2));s.total=money(s.subtotal.add(s.tax));s.paid=BigDecimal.ZERO.setScale(2);s.postedAt=Instant.now();s.postedBy=actor;
  sales.saveAndFlush(s);
+ if(!allocations.isEmpty())
+  return new TrackedPosting(s,tracking.issueForSale(p.id,s.warehouse,s.id,allocations,actor));
  catalog.move(new CatalogService.StockInput(p.id,s.warehouse,s.quantity,CatalogService.Direction.OUT,"SALE:"+s.id),actor);
- return s;
+ return new TrackedPosting(s,List.of());
  }
  @Transactional public Payment pay(long id,PaymentInput i,String actor){
  Sale s=sales.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));

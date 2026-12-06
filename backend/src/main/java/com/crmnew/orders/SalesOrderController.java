@@ -45,7 +45,17 @@ public class SalesOrderController {
           @Valid @RequestBody SalesOrderService.ApprovalRequest request,Principal user) {
         return service.approve(id,request,user.getName());
     }
-    @PostMapping("/{id}/{action:order|deliver|cancel}")
+    @GetMapping("/{id}/allocation-options/{lineId}")
+    public SalesOrderService.AllocationPage allocations(@PathVariable long id,@PathVariable long lineId,
+               @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
+        return service.allocationOptions(id,lineId,page,size);
+    }
+    @PostMapping("/{id}/deliver")
+    public SalesOrderService.OrderDetail deliver(@PathVariable long id,
+            @Valid @RequestBody(required=false) SalesOrderService.DeliveryRequest request,Principal user){
+        return service.deliverOrder(id,request,user.getName());
+    }
+    @PostMapping("/{id}/{action:order|cancel}")
     public SalesOrderService.OrderDetail transit(@PathVariable long id, @PathVariable String action, Principal user) {
         return service.transition(id, SalesOrderService.Action.valueOf(action.toUpperCase(Locale.ROOT)), user.getName());
     }
