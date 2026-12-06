@@ -148,6 +148,71 @@ class TrackedSalesWorkflowTest {
                 .containsExactlyInAnyOrder(State.DELIVERED,State.ORDERED);
     }
 
+    @Test
+    void trackedCustomerReturnUsesOriginalLotsAndAnExactReplay() {
+        String warehouse=reference();
+        Product lot=product(Product.TrackingMode.LOT);
+        long a=receive(lot,warehouse,"CUSTOMER-A",2,null);
+        long b=receive(lot,warehouse,"CUSTOMER-B",2,null);
+        var order=ordered(customer(),warehouse,new SalesOrderService.Items(lot.id,3));
+        long line=order.lines().getFirst().id();
+        long sale=deliver(order,allocation(line,a,2),allocation(line,b,1)).lines().getFirst().postedSaleId();
+        var options=returns.options(sale,0,20);
+        assertThat(options.tracked()).isTrue();
+        assertThat(options.options().getTotalElements()).isEqualTo(2);
+        var first=options.options().getContent().getFirst();
+        var last=options.options().getContent().getLast();
+        var left=new SalesReturnService.SelectedAllocation(first.sourceAllocationId(),1);
+        var right=new SalesReturnService.SelectedAllocation(last.sourceAllocationId(),1);
+        fails(400,()->credit(sale,1,reference(),List.of(left,right)));
+        fails(409,()->credit(sale,1,reference(),List.of(new SalesReturnService.SelectedAllocation(Long.MAX_VALUE,1))));
+        String reference=reference();
+        var posted=credit(sale,2,reference,List.of(right,left));
+        assertThat(credit(sale,2,reference,List.of(left,right))).isEqualTo(posted);
+        assertThat(returns.get(posted.id())).isEqualTo(posted);
+        assertThat(posted.allocations()).hasSize(2);
+        assertThat(posted.allocations()).allSatisfy(link->{
+            assertThat(ledger.findById(link.outboundMovementId()).orElseThrow().quantity).isLessThan(0);
+            assertThat(ledger.findById(link.inboundMovementId()).orElseThrow().quantity).isEqualTo(1);
+        });
+        assertThat(ledger.balance(lot.id,warehouse)).isEqualTo(3);
+        assertThat(traces.warehouseTotal(lot.id,warehouse)).isEqualTo(3);
+        assertThat(returns.options(sale,0,1).options().getContent().getFirst().remainingQuantity()).isEqualTo(1);
+        fails(409,()->credit(sale,1,reference(),List.of(right)));
+        credit(sale,1,reference(),List.of(left));
+        assertThat(returns.options(sale,0,20).options()).isEmpty();
+        assertThat(saleRows.findById(sale).orElseThrow().credited).isEqualByComparingTo("88.50");
+        assertThat(ledger.balance(lot.id,warehouse)).isEqualTo(4);
+    }
+
+    @Test
+    void staleSerialInSameRequestRollsBackAnOtherwiseValidCustomerReturn() {
+        String warehouse=reference();
+        Product serial=product(Product.TrackingMode.SERIAL);
+        long first=receive(serial,warehouse,"FIRST",1,null);
+        long stale=receive(serial,warehouse,"STALE",1,null);
+        var order=ordered(customer(),warehouse,new SalesOrderService.Items(serial.id,2));
+        long line=order.lines().getFirst().id();
+        long sale=deliver(order,allocation(line,first,1),allocation(line,stale,1)).lines().getFirst().postedSaleId();
+        var options=returns.options(sale,0,20).options().getContent();
+        tracking.post(stale,new StockTrackingService.MoveInput(StockTrackingService.Operation.IN,warehouse,null,1,reference()),"inventory");
+        tracking.post(stale,new StockTrackingService.MoveInput(StockTrackingService.Operation.OUT,warehouse,null,1,reference()),"inventory");
+        long before=ledger.count();
+        var selection=options.stream().map(a->new SalesReturnService.SelectedAllocation(a.sourceAllocationId(),1)).toList();
+        fails(409,()->credit(sale,2,reference(),selection));
+        assertThat(ledger.count()).isEqualTo(before);
+        assertThat(returns.totals(sale).getQuantity()).isZero();
+        assertThat(traces.total(first)).isZero();
+        assertThat(saleRows.findById(sale).orElseThrow().credited).isEqualByComparingTo("0.00");
+        credit(sale,1,reference(),List.of(selection.getFirst()));
+        assertThat(traces.total(first)).isEqualTo(1);
+    }
+
+    private SalesReturnService.ReturnView credit(long sale,long quantity,String reference,
+                                                  List<SalesReturnService.SelectedAllocation> choices){
+        return returns.post(new SalesReturnService.PostReturn(sale,quantity,reference,"Sellable customer goods",choices),"accountant");
+    }
+
     private int compete(SalesOrderService.OrderDetail order,long serialId,CountDownLatch ready,CountDownLatch gate) throws InterruptedException {
         ready.countDown();
         if(!gate.await(6,TimeUnit.SECONDS))throw new IllegalStateException("Thread never received start gate");

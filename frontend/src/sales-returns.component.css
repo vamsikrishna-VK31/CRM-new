@@ -10,3 +10,8 @@
 .return-reason { white-space: normal; min-width: 15ch; max-width: 34ch; overflow-wrap: anywhere; }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 @media(max-width:600px) { .return-toolbar { flex-direction: column; align-items: stretch; } .return-actions { justify-content: flex-start; } }
+
+.return-allocation { display: grid; gap: .6rem; min-width: 0; max-height: 14rem; overflow: auto; border: 1px solid currentColor; border-radius: .75rem; padding: .7rem; }
+.return-trace { min-width: 12rem; margin-top: .35rem; }
+.return-trace summary { cursor: pointer; }
+.return-trace ul { max-height: 9rem; overflow: auto; padding-inline-start: 1rem; }

@@ -33,6 +33,7 @@ interface StockTraceRepository extends JpaRepository<StockTrace, Long> {
     Page<AllocationBalance> availableToAllocate(@Param("product") long productId,@Param("warehouse") String warehouse,
         @Param("today") LocalDate today,Pageable pageable);
 
+    java.util.Optional<StockTrace> findFirstByIdentityIdOrderByIdDesc(long identityId);
     boolean existsByIdentityIdAndReference(long identityId, String reference);
     @Query("select coalesce(sum(t.quantity),0) from StockTrace t where t.identityId=:identity and t.warehouse=:warehouse")
     long balance(@Param("identity") long identity, @Param("warehouse") String warehouse);

@@ -86,6 +86,7 @@ SELECT 'supplier cash records', count(*),
        coalesce(sum(amount) FILTER (WHERE type = 'REFUND'),0) FROM public.crm_supplier_settlement;
 SELECT 'tracked purchase receipts', count(*), coalesce(sum(quantity),0) FROM public.crm_purchase_receipt_allocation;
 SELECT 'tracked sales deliveries', count(*), coalesce(sum(quantity),0) FROM public.crm_order_stock_allocation;
+SELECT 'tracked customer returns', count(*), coalesce(sum(quantity),0) FROM public.crm_sales_return_allocation;
 SELECT 'tracked supplier returns', count(*), coalesce(sum(quantity),0) FROM public.crm_purchase_return_allocation;
 SELECT 'booked expenses', count(*), coalesce(sum(amount),0) FROM public.crm_expense;
 SELECT 'bank credits', count(*), coalesce(sum(amount),0) FROM public.crm_bank_credit;

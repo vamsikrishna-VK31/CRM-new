@@ -196,6 +196,24 @@ public class StockTrackingService {
         return post(identityId,new MoveInput(Operation.IN,warehouse,null,quantity,reference),actor).getFirst().ledgerId();
     }
 
+    /** Restock only sellable goods belonging to the original outbound sale allocation. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public long receiveSalesReturn(long productId,long identityId,long outboundMovementId,String warehouse,
+                                   long quantity,String reference,String actor){
+        Product product=lock(productId);
+        requireTracked(product);
+        StockIdentity registered=identity(identityId);
+        if(!Objects.equals(registered.productId,productId))
+            throw error(HttpStatus.CONFLICT,"The original identity does not belong to the sold product");
+        if(registered.expiryDate!=null&&registered.expiryDate.isBefore(businessDate()))
+            throw error(HttpStatus.CONFLICT,"Expired lots cannot be returned to sellable stock");
+        if(product.trackingMode==Product.TrackingMode.SERIAL
+                && trace.findFirstByIdentityIdOrderByIdDesc(identityId)
+                .filter(event->event.ledgerId.equals(outboundMovementId)&&event.quantity==-1).isEmpty())
+            throw error(HttpStatus.CONFLICT,"This sale is no longer the latest outbound movement for that serial");
+        return post(identityId,new MoveInput(Operation.IN,warehouse,null,quantity,reference),actor).getFirst().ledgerId();
+    }
+
     /** Supplier return orchestration supplies a previously received identity and owns the transaction. */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
     public long returnToSupplier(long productId,long identityId,String warehouse,long quantity,String reference,String actor){

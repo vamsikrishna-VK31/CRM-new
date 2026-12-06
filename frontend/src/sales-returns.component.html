@@ -17,7 +17,14 @@
           <th scope="col">Recorded</th><th scope="col">Reason</th></tr></thead>
         <tbody>@for (entry of returns(); track entry.id) {
           <tr><td><strong>{{ entry.creditNumber }}</strong><br><small>{{ entry.reference }}</small></td>
-            <td>Sale #{{ entry.saleId }}<br><small>Product #{{ entry.productId }}</small></td><td>{{ entry.warehouse }}</td>
+            <td>Sale #{{ entry.saleId }}<br><small>Product #{{ entry.productId }}</small>
+              @if (entry.allocations.length) {
+                <details class="return-trace"><summary>Lot / serial trace ({{ entry.allocations.length }})</summary>
+                  <ul>@for (item of entry.allocations; track item.sourceAllocationId) {
+                    <li>{{ item.code }} × {{ item.quantity }} · Out #{{ item.outboundMovementId }} → In #{{ item.inboundMovementId }}</li>
+                  }</ul>
+                </details>
+              }</td><td>{{ entry.warehouse }}</td>
             <td class="number">{{ entry.quantity }}</td><td class="number">{{ entry.subtotal | currency:'INR' }}</td>
             <td class="number">{{ entry.tax | currency:'INR' }}</td><td class="number"><strong>{{ entry.total | currency:'INR' }}</strong></td>
             <td>{{ entry.recordedAt | date:'mediumDate' }}<br><small>{{ entry.recordedBy }}</small></td>
@@ -44,7 +51,7 @@
       <form (ngSubmit)="post()" #returnForm="ngForm">
         <div class="fields">
           <label>Posted sale ID
-            <input cdkFocusInitial type="number" name="saleId" list="return-sales" [(ngModel)]="saleId" min="1" step="1" required>
+            <input cdkFocusInitial type="number" name="saleId" list="return-sales" [ngModel]="saleId" (ngModelChange)="selectSale($event)" min="1" step="1" required>
           </label>
           <label>Return quantity
             <input type="number" name="quantity" [(ngModel)]="quantity" min="1" max="1000000000" step="1" required>
@@ -53,6 +60,36 @@
         <datalist id="return-sales">@for (sale of sales(); track sale.id) { <option [value]="sale.id">{{ sale.reference }} · {{ sale.warehouse }}</option> }</datalist>
         @if (matchingSale(); as sale) {
           <div class="return-hint">Sale {{ sale.reference }} · {{ sale.quantity }} originally sold · {{ outstanding(sale) | currency:'INR' }} currently uncollected.</div>
+        }
+        @if (loadingOptions()) { <p role="status">Checking original stock movements…</p> }
+        @if (optionsError()) {
+          <p class="error alert" role="alert">{{ optionsError() }}
+            @if (saleId; as id) { <button mat-button type="button" (click)="loadOptions(id, optionsPage())">Retry</button> }
+          </p>
+        }
+        @if (tracked()) {
+          <fieldset class="return-allocation">
+            <legend>Original lots or serials</legend>
+            <small>{{ allocationQuantity() }} of {{ quantity }} units selected. Expired lots cannot go back into sellable stock.</small>
+            @for (option of options(); track option.sourceAllocationId) {
+              <label>{{ option.code }} · {{ option.remainingQuantity }} unreturned · Out #{{ option.outboundMovementId }}
+                <input type="number" [name]="'allocation-' + option.sourceAllocationId"
+                  [ngModel]="selected()[option.sourceAllocationId]?.quantity ?? null" (ngModelChange)="updateAllocation(option, $event)"
+                  min="0" [max]="option.remainingQuantity" step="1">
+              </label>
+            } @empty {
+              <p>No original lot or serial allocations are eligible for restocking on this sale.</p>
+            }
+            @if (optionsPages() > 1 && saleId; as id) {
+              <div class="pager">
+                <button mat-button type="button" [disabled]="loadingOptions() || optionsPage() === 0"
+                  (click)="loadOptions(id, optionsPage() - 1)">Previous</button>
+                <span>Page {{ optionsPage() + 1 }} of {{ optionsPages() }}</span>
+                <button mat-button type="button" [disabled]="loadingOptions() || optionsPage() + 1 >= optionsPages()"
+                  (click)="loadOptions(id, optionsPage() + 1)">Next</button>
+              </div>
+            }
+          </fieldset>
         }
         <label>Unique return reference
           <input name="reference" [(ngModel)]="reference" maxlength="80" required autocomplete="off">
@@ -64,7 +101,7 @@
         </label>
         @if (formError()) { <p class="error alert" role="alert">{{ formError() }}</p> }
         <div class="form-actions"><button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>
-          <button mat-flat-button type="submit" [disabled]="saving() || returnForm.invalid || !confirmed">
+          <button mat-flat-button type="submit" [disabled]="saving() || returnForm.invalid || !confirmed || checkedSale() !== saleId || loadingOptions() || !!optionsError() || (tracked() && allocationQuantity() !== quantity)">
             {{ saving() ? 'Recording…' : 'Record stock and credit' }}
           </button></div>
       </form>

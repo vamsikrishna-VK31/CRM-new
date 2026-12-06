@@ -24,6 +24,12 @@ public class SalesReturnController {
     @GetMapping("/{id}")
     public SalesReturnService.ReturnView detail(@PathVariable long id){return service.get(id);}
 
+    @GetMapping("/options/{saleId}")
+    public SalesReturnService.ReturnOptions options(@PathVariable long saleId,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
+        return service.options(saleId,page,size);
+    }
+
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     public SalesReturnService.ReturnView post(@Valid @RequestBody SalesReturnService.PostReturn request,Principal actor){
         return service.post(request,actor.getName());

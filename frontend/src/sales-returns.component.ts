@@ -5,11 +5,16 @@ import { Component, DestroyRef, Input, OnChanges, inject, signal } from '@angula
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
-import { Subscription, finalize } from 'rxjs';
+import { Subscription, finalize, switchMap, timer } from 'rxjs';
 
+type Allocation = { sourceAllocationId: number; code: string; quantity: number;
+  outboundMovementId: number; inboundMovementId: number };
+type Option = { sourceAllocationId: number; code: string; remainingQuantity: number; expiryDate: string | null;
+  outboundMovementId: number };
+type ReturnOptions = { tracked: boolean; options: Page<Option> };
 type Return = { id: number; creditNumber: string; reference: string; saleId: number; productId: number;
   warehouse: string; quantity: number; subtotal: number; tax: number; total: number; reason: string;
-  recordedAt: string; recordedBy: string };
+  recordedAt: string; recordedBy: string; allocations: Allocation[] };
 type Sale = { id: number; reference: string; warehouse: string; quantity: number; total: number; paid: number; credited: number };
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 const PAGE_SIZE = 25;
@@ -26,6 +31,15 @@ export class SalesReturnsComponent implements OnChanges {
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
+  private optionsRequest?: Subscription;
+  readonly options = signal<Option[]>([]);
+  readonly optionsPage = signal(0);
+  readonly optionsPages = signal(0);
+  readonly tracked = signal(false);
+  readonly loadingOptions = signal(false);
+  readonly checkedSale = signal<number | null>(null);
+  readonly optionsError = signal('');
+  readonly selected = signal<Record<number, { option: Option; quantity: number }>>({});
   readonly returns = signal<Return[]>([]);
   readonly sales = signal<Sale[]>([]);
   readonly page = signal(0);
@@ -44,7 +58,10 @@ export class SalesReturnsComponent implements OnChanges {
   confirmed = false;
 
   ngOnChanges(): void {
-    if (this.token) { this.page.set(0); this.load(); }
+    if (this.token) {
+      this.page.set(0); this.load();
+      if (this.editing()) this.selectSale(this.saleId);
+    }
   }
   load(): void {
     this.listRequest?.unsubscribe();
@@ -64,11 +81,42 @@ export class SalesReturnsComponent implements OnChanges {
   open(): void {
     if (!this.canPost || this.saving()) return;
     this.saleId = null; this.quantity = 1; this.reference = ''; this.reason = ''; this.confirmed = false;
-    this.formError.set(''); this.announcement.set(''); this.editing.set(true); this.sales.set([]);
+    this.formError.set(''); this.announcement.set(''); this.editing.set(true); this.sales.set([]); this.selectSale(null);
     this.http.get<Page<Sale>>('/api/sales', { headers: this.headers(), params: { size: 100 } })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({ next: value => this.sales.set(value.content), error: () => this.sales.set([]) });
   }
-  close(): void { if (!this.saving()) this.editing.set(false); }
+  close(): void {
+    if (!this.saving()) { this.editing.set(false); this.optionsRequest?.unsubscribe(); }
+  }
+  selectSale(sale: number | null): void {
+    this.saleId = sale; this.optionsRequest?.unsubscribe(); this.checkedSale.set(null);
+    this.selected.set({}); this.tracked.set(false); this.options.set([]); this.optionsPages.set(0);
+    this.optionsPage.set(0); this.optionsError.set(''); this.loadingOptions.set(false);
+    if (sale !== null && Number.isSafeInteger(sale) && sale > 0) this.loadOptions(sale, 0, 220);
+  }
+  loadOptions(sale: number, page: number, delay = 0): void {
+    this.optionsRequest?.unsubscribe(); this.optionsError.set(''); this.loadingOptions.set(true);
+    this.optionsRequest = timer(delay).pipe(
+      switchMap(() => this.http.get<ReturnOptions>('/api/sales-returns/options/' + sale,
+        { headers: this.headers(), params: { page, size: PAGE_SIZE } })),
+      takeUntilDestroyed(this.destroy), finalize(() => this.loadingOptions.set(false))
+    ).subscribe({
+      next: result => {
+        this.checkedSale.set(sale); this.tracked.set(result.tracked); this.options.set(result.options.content);
+        this.optionsPage.set(page); this.optionsPages.set(result.options.totalPages);
+      },
+      error: e => this.optionsError.set(this.explain(e, 'Could not verify returnable stock for this sale. Retry.'))
+    });
+  }
+  updateAllocation(option: Option, raw: number | null): void {
+    this.selected.update(current => {
+      const next = { ...current };
+      if (raw === null || raw === 0) delete next[option.sourceAllocationId];
+      else next[option.sourceAllocationId] = { option, quantity: raw };
+      return next;
+    });
+  }
+  allocationQuantity(): number { return Object.values(this.selected()).reduce((total, item) => total + item.quantity, 0); }
   matchingSale(): Sale | undefined { return this.sales().find(item => item.id === this.saleId); }
   outstanding(sale: Sale): number { return sale.total - sale.paid - (sale.credited || 0); }
 
@@ -81,9 +129,18 @@ export class SalesReturnsComponent implements OnChanges {
         !this.reason.trim() || !this.confirmed) {
       this.formError.set('Check sale ID, quantity, reference, reason, and goods receipt confirmation.'); return;
     }
+    if (this.checkedSale() !== this.saleId || this.loadingOptions() || this.optionsError()) {
+      this.formError.set('Verify the selected sale before recording a return.'); return;
+    }
+    const selected = Object.values(this.selected());
+    if (this.tracked() && (this.allocationQuantity() !== this.quantity ||
+        selected.some(row => !Number.isSafeInteger(row.quantity) || row.quantity < 1 || row.quantity > row.option.remainingQuantity))) {
+      this.formError.set('Select original lots or serials whose quantities add up to the return quantity.'); return;
+    }
     this.saving.set(true);
     this.http.post<Return>('/api/sales-returns', {
-      saleId: this.saleId, quantity: this.quantity, reference: this.reference, reason: this.reason
+      saleId: this.saleId, quantity: this.quantity, reference: this.reference, reason: this.reason,
+      allocations: selected.map(row => ({ sourceAllocationId: row.option.sourceAllocationId, quantity: row.quantity }))
     }, { headers: this.headers() }).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.saving.set(false))).subscribe({
       next: result => {
         this.announcement.set(result.creditNumber + ' recorded. No cash refund was sent.');
