@@ -82,7 +82,7 @@
     <article class="panel">
       <div class="table-toolbar">
         <div><span class="purchase-kicker">Order details</span><h2>{{data.order.reference}}</h2></div>
-        <button type="button" mat-button [disabled]="busy()" (click)="detail.set(null); confirmation.set(null)">Close details</button>
+        <button type="button" mat-button [disabled]="busy()" (click)="closeOrder()">Close details</button>
       </div>
       <dl class="purchase-meta">
         <div><dt>Vendor</dt><dd>{{data.order.vendor}}</dd></div>
@@ -92,9 +92,9 @@
       </dl>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Order product lines">
         <table aria-label="Order product lines">
-          <thead><tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Quantity</th><th scope="col">Unit cost</th></tr></thead>
+          <thead><tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Quantity</th><th scope="col">Unit cost</th>@if (data.order.status === 'RECEIVED') {<th scope="col">Returned</th><th scope="col">Returnable</th>}</tr></thead>
           <tbody>@for (line of data.lines; track line.productId) {
-            <tr><td>{{line.product}}</td><td>{{line.sku}}</td><td>{{line.quantity}}</td><td>{{line.unitCost | currency:'INR'}}</td></tr>
+            <tr><td>{{line.product}}</td><td>{{line.sku}}</td><td>{{line.quantity}}</td><td>{{line.unitCost | currency:'INR'}}</td>@if (data.order.status === 'RECEIVED') {<td>{{line.returnedQuantity}}</td><td>{{line.returnableQuantity}}</td>}</tr>
           }</tbody>
         </table>
       </div>
@@ -106,6 +106,59 @@
           <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">Receive all stock</button>
         }
       </div>
+      @if (data.order.status === 'RECEIVED') {
+        <section class="purchase-return" aria-labelledby="return-title">
+          <div class="purchase-actions purchase-return-heading">
+            <h3 id="return-title">Supplier returns</h3>
+            @if (hasReturnable(data) && !returnEditor()) {
+              <button type="button" mat-stroked-button (click)="startReturn()" [disabled]="busy()">Record return</button>
+            }
+          </div>
+          @if (returnEditor()) {
+            <form class="purchase-return-form" (ngSubmit)="saveReturn(data)" #returnFields="ngForm">
+              <div class="purchase-fields">
+                <label>Return reference <input name="returnReference" required maxlength="80" [(ngModel)]="returnReference"></label>
+                <label>Reason <input name="returnReason" required maxlength="500" [(ngModel)]="returnReason"></label>
+              </div>
+              <p>Returning items deducts stock from {{data.order.warehouse}}. It does not issue a vendor refund or change the original purchase total.</p>
+              <div class="purchase-fields">
+                @for (line of data.lines; track line.productId) {
+                  @if (line.returnableQuantity > 0) {
+                    <label>{{line.product}} ({{line.sku}}) <small>Up to {{line.returnableQuantity}} units</small>
+                      <input [name]="'returnQuantity'+line.productId" type="number" min="0" [max]="line.returnableQuantity" step="1" [(ngModel)]="returnQuantities[line.productId]">
+                    </label>
+                  }
+                }
+              </div>
+              <div class="purchase-actions purchase-actions-end">
+                <button type="button" mat-button (click)="returnEditor.set(false)" [disabled]="busy()">Cancel</button>
+                <button type="submit" mat-flat-button [disabled]="busy() || returnFields.invalid">Confirm supplier return</button>
+              </div>
+            </form>
+          }
+          @if (loadingReturns()) { <p role="status">Loading return history…</p> }
+          @else if (!returns().length) { <p>No returns recorded for this purchase.</p> }
+          @else {
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Supplier return history">
+              <table aria-label="Supplier return history">
+                <thead><tr><th scope="col">Reference</th><th scope="col">Status</th><th scope="col">Details</th><th scope="col">Subtotal</th><th scope="col">Recorded</th></tr></thead>
+                <tbody>@for (row of returns(); track row.id) {
+                  <tr><td>{{row.reference}}</td><td><span class="purchase-status" data-status="RECEIVED">Stock returned</span></td>
+                    <td><details><summary>{{row.lines.length}} product line(s)</summary><p>{{row.reason}}</p><ul>
+                      @for (line of row.lines; track line.productId) { <li>{{line.product}} ({{line.quantity}} units)</li> }
+                    </ul></details></td>
+                    <td>{{row.subtotal | currency:'INR'}}</td><td>{{row.recordedAt | date:'mediumDate'}}</td></tr>
+                }</tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <button type="button" mat-button [disabled]="returnPage() === 0" (click)="readReturns(data.order.id, returnPage()-1)">Previous</button>
+              <span>Page {{returnPage() + 1}} of {{returnPages()}}</span>
+              <button type="button" mat-button [disabled]="returnPage() + 1 >= returnPages()" (click)="readReturns(data.order.id, returnPage()+1)">Next</button>
+            </div>
+          }
+        </section>
+      }
       @if (confirmation(); as pending) {
         <div class="purchase-confirm">
           <strong>{{pending.action === 'receive' ? 'Receive every line on this order?' : 'Mark this draft as ordered?'}}</strong>

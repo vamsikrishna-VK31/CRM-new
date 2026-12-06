@@ -42,6 +42,8 @@ export class InvoicesComponent implements OnChanges {
   readonly error = signal('');
   readonly issueError = signal('');
   readonly success = signal('');
+  readonly downloading = signal<number | null>(null);
+  readonly downloadError = signal('');
   saleId: number | null = null;
   dueDate = '';
 
@@ -113,6 +115,30 @@ export class InvoicesComponent implements OnChanges {
           this.load();
         },
         error: error => this.issueError.set(this.errorMessage(error, 'Unable to issue the invoice. Refresh the invoice list before retrying.'))
+      });
+  }
+
+  download(invoice: Invoice): void {
+    if (this.downloading() !== null) return;
+    this.downloading.set(invoice.id);
+    this.downloadError.set('');
+    this.http.get('/api/invoices/' + invoice.id + '/pdf', { headers: this.headers(), responseType: 'blob' })
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.downloading.set(null))).subscribe({
+        next: pdf => {
+          const anchor = document.createElement('a');
+          const url = URL.createObjectURL(pdf);
+          anchor.href = url;
+          anchor.download = (/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(invoice.number)
+            ? invoice.number : 'invoice-' + invoice.id) + '.pdf';
+          document.body.appendChild(anchor);
+          try { anchor.click(); }
+          finally {
+            anchor.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }
+        },
+        error: error => this.downloadError.set(this.errorMessage(error,
+          'Unable to download the invoice PDF. Refresh before retrying.'))
       });
   }
 

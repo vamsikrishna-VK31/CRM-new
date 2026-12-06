@@ -28,3 +28,9 @@
   .purchase-line-fields { grid-template-columns:1fr 1fr; }
   .purchase-line-fields label:first-child { grid-column:1/-1; }
 }
+.purchase-return { padding:1rem; border-block-start:1px solid color-mix(in srgb,currentColor 18%,transparent); }
+.purchase-return-heading { justify-content:space-between; }
+.purchase-return-heading h3 { margin:0; }
+.purchase-return-form { padding:.8rem 0; display:grid; gap:.65rem; }
+.purchase-return-form p { margin:.25rem 0; }
+.purchase-return summary { cursor:pointer; white-space:nowrap; }

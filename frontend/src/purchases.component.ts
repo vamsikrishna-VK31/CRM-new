@@ -12,7 +12,10 @@ type Vendor = { id: number; code: string; name: string; email: string | null; ph
 type Product = { id: number; sku: string; name: string; active: boolean; unitCost: number };
 type Purchase = { id: number; reference: string; vendor: string; warehouse: string; status: PurchaseStatus; subtotal: number; createdAt: string; receivedAt: string | null };
 type Line = { productId: number | null; quantity: number; unitCost: number | null };
-type OrderDetail = { order: Purchase; lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number }[] };
+type OrderDetail = { order: Purchase; lines: OrderLine[] };
+type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number };
+type PurchaseReturn = { id: number; reference: string; reason: string; subtotal: number; recordedAt: string;
+  lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number }[] };
 const PAGE_SIZE = 25;
 
 @Component({
@@ -27,6 +30,7 @@ export class PurchasesComponent implements OnInit {
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
   private detailRequest?: Subscription;
+  private returnListRequest?: Subscription;
 
   readonly orders = signal<Purchase[]>([]);
   readonly vendors = signal<Vendor[]>([]);
@@ -42,6 +46,14 @@ export class PurchasesComponent implements OnInit {
   readonly busy = signal(false);
   readonly form = signal<'vendor' | 'purchase' | null>(null);
   readonly detail = signal<OrderDetail | null>(null);
+  readonly returns = signal<PurchaseReturn[]>([]);
+  readonly returnPage = signal(0);
+  readonly returnPages = signal(0);
+  readonly returnEditor = signal(false);
+  readonly loadingReturns = signal(false);
+  returnReference = '';
+  returnReason = '';
+  returnQuantities: Record<number, number | null> = {};
   readonly confirmation = signal<{ id: number; action: 'order' | 'receive' } | null>(null);
   readonly notice = signal('');
   readonly error = signal('');
@@ -180,13 +192,78 @@ export class PurchasesComponent implements OnInit {
   }
 
   openOrder(id: number): void {
+    if (this.busy()) return;
+    this.closeOrder();
+    this.error.set('');
+    this.loadOrder(id);
+  }
+
+  closeOrder(): void {
+    if (this.busy()) return;
     this.detailRequest?.unsubscribe();
+    this.returnListRequest?.unsubscribe();
     this.confirmation.set(null);
     this.detail.set(null);
-    this.error.set('');
+    this.returnEditor.set(false);
+    this.returns.set([]);
+    this.returnPages.set(0);
+    this.returnPage.set(0);
+  }
+
+  private loadOrder(id: number): void {
+    this.detailRequest?.unsubscribe();
     this.detailRequest = this.http.get<OrderDetail>('/api/purchases/' + id, { headers: this.headers() })
       .pipe(takeUntilDestroyed(this.destroy))
-      .subscribe({ next: data => this.detail.set(data), error: err => this.error.set(this.message(err, 'Could not load that order.')) });
+      .subscribe({
+        next: data => {
+          this.detail.set(data);
+          if (data.order.status === 'RECEIVED') this.readReturns(id, 0);
+        },
+        error: err => this.error.set(this.message(err, 'Could not load that order.'))
+      });
+  }
+
+  readReturns(id: number, page: number): void {
+    this.returnListRequest?.unsubscribe();
+    this.loadingReturns.set(true);
+    this.returnListRequest = this.http.get<Page<PurchaseReturn>>('/api/purchases/' + id + '/returns', this.query(page))
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.loadingReturns.set(false)))
+      .subscribe({
+        next: data => { this.returns.set(data.content); this.returnPage.set(page); this.returnPages.set(data.totalPages); },
+        error: err => this.error.set(this.message(err, 'Could not load return history.'))
+      });
+  }
+
+  startReturn(): void {
+    if (this.busy()) return;
+    this.returnReference = '';
+    this.returnReason = '';
+    this.returnQuantities = {};
+    this.error.set('');
+    this.notice.set('');
+    this.returnEditor.set(true);
+  }
+
+  hasReturnable(order: OrderDetail): boolean { return order.lines.some(line => line.returnableQuantity > 0); }
+
+  saveReturn(order: OrderDetail): void {
+    if (this.busy() || !this.returnReference.trim() || !this.returnReason.trim()) return;
+    const lines = order.lines.flatMap(line => {
+      const quantity = this.returnQuantities[line.productId];
+      return quantity ? [{ productId: line.productId, quantity }] : [];
+    });
+    if (!lines.length || lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1 ||
+      line.quantity > (order.lines.find(row => row.productId === line.productId)?.returnableQuantity ?? 0))) {
+      this.error.set('Enter a whole number within the returnable quantity for at least one product.');
+      return;
+    }
+    this.write<PurchaseReturn>('/api/purchases/' + order.order.id + '/returns', {
+      reference: this.returnReference, reason: this.returnReason, lines
+    }, result => {
+      this.returnEditor.set(false);
+      this.notice.set('Return ' + result.reference + ' recorded. Stock has been updated; no refund was issued.');
+      this.loadOrder(order.order.id);
+    }, 'Could not record the return. Check stock on hand, remaining units, and the unique return reference.');
   }
 
   askTransition(id: number, action: 'order' | 'receive'): void { this.confirmation.set({ id, action }); }
@@ -196,6 +273,7 @@ export class PurchasesComponent implements OnInit {
     if (!request || this.busy()) return;
     this.write<OrderDetail>('/api/purchases/' + request.id + '/' + request.action, {}, result => {
       this.detail.set(result);
+      if (result.order.status === 'RECEIVED') this.readReturns(result.order.id, 0);
       this.confirmation.set(null);
       this.notice.set(request.action === 'receive'
         ? result.order.reference + ' received. Stock was added to ' + result.order.warehouse + '.'

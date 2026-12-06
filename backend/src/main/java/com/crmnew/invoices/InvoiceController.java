@@ -31,6 +31,16 @@ public class InvoiceController {
         return invoices.get(id);
     }
 
+    @GetMapping(value = "/{id}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> download(@PathVariable long id) {
+        var invoice = invoices.get(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(InvoicePdf.filename(invoice)).build().toString())
+                .body(InvoicePdf.render(invoice));
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public InvoiceService.InvoiceView issue(@Valid @RequestBody InvoiceService.IssueRequest request, Principal principal) {

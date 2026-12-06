@@ -1,0 +1,110 @@
+<article class="panel">
+  <div class="table-toolbar order-toolbar">
+    <div><h2>Quotation and order pipeline</h2><small>{{ total() }} orders · Stock changes only when a delivery is posted.</small></div>
+    <div class="order-actions">
+      <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
+      @if (canManage) { <button mat-flat-button type="button" (click)="create()">Create quotation</button> }
+    </div>
+  </div>
+  @if (listError()) { <p class="error alert" role="alert">{{ listError() }}</p> }
+  @if (notices()) { <p class="order-notice" role="status">{{ notices() }}</p> }
+  @if (loading()) { <p class="empty" role="status">Loading orders…</p> }
+  @else if (headers().length) {
+    <div class="table-scroll" aria-label="Order records" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Reference</th><th scope="col">Customer</th><th scope="col">Warehouse</th><th scope="col">Stage</th><th scope="col" class="amount">Total</th><th scope="col">Updated</th><th scope="col">Details</th></tr></thead>
+        <tbody>@for (order of headers(); track order.id) {
+          <tr><td><strong>{{ order.reference }}</strong></td><td>#{{ order.customerId }}</td><td>{{ order.warehouse }}</td>
+            <td><span class="status" [class.delivered]="order.state === 'DELIVERED'" [class.cancelled]="order.state === 'CANCELLED'">{{ stateLabels[order.state] }}</span></td>
+            <td class="amount">{{ order.total | currency:'INR' }}</td><td>{{ order.updatedAt | date:'mediumDate' }}</td>
+            <td><button mat-button type="button" (click)="inspect(order.id)" [attr.aria-label]="'View ' + order.reference">View</button></td></tr>
+        }</tbody>
+      </table>
+    </div>
+  } @else if (!listError()) {
+    <div class="empty"><strong>No quotations yet</strong><p>Create a quote to lock in product prices for review.</p></div>
+  }
+  @if (totalPages() > 1) {
+    <div class="pager"><button mat-button type="button" [disabled]="loading() || page() === 0" (click)="move(-1)">Previous</button>
+      <span>Page {{ page() + 1 }} of {{ totalPages() }}</span>
+      <button mat-button type="button" [disabled]="loading() || page() + 1 >= totalPages()" (click)="move(1)">Next</button></div>
+  }
+</article>
+
+@if (editing()) {
+  <div class="modal-backdrop">
+    <section class="panel modal order-modal" role="dialog" aria-modal="true" aria-labelledby="quote-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="quote-title">Create quotation</h2>
+      <p>Prices and taxes are captured from the catalogue. Stock is checked when the order is delivered.</p>
+      <form (ngSubmit)="quote()" #quoteForm="ngForm">
+        <div class="fields">
+          <label>Customer ID <input cdkFocusInitial name="customerId" list="order-customers" type="number" min="1" required [(ngModel)]="customerId"></label>
+          <label>Warehouse <input name="warehouse" [(ngModel)]="warehouse" required maxlength="80"></label>
+        </div>
+        <datalist id="order-customers">@for (customer of customers(); track customer.id) { <option [value]="customer.id">{{ customer.company || customer.name }}</option> }</datalist>
+        <datalist id="order-products">@for (product of products(); track product.id) { <option [value]="product.id">{{ product.sku }} · {{ product.name }}</option> }</datalist>
+        <div class="order-lines">
+          @for (line of draft; track line; let n = $index) {
+            <div class="order-line">
+              <label>Product ID <input [name]="'product-' + n" type="number" list="order-products" min="1" required [(ngModel)]="line.productId"></label>
+              <label>Quantity <input [name]="'quantity-' + n" type="number" min="1" max="1000000000" step="1" required [(ngModel)]="line.quantity"></label>
+              <button mat-button type="button" [disabled]="draft.length === 1" (click)="removeLine(n)" [attr.aria-label]="'Remove line ' + (n + 1)">Remove</button>
+            </div>
+          }
+        </div>
+        <button mat-button type="button" [disabled]="draft.length >= 30" (click)="addLine()">Add product line</button>
+        @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
+        <div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="close()">Close</button>
+          <button mat-flat-button type="submit" [disabled]="busy() || quoteForm.invalid">{{ busy() ? 'Saving…' : 'Create quotation' }}</button></div>
+      </form>
+    </section>
+  </div>
+}
+
+@if (detail(); as data) {
+  <div class="modal-backdrop">
+    <section class="panel modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="order-title">{{ data.order.reference }}</h2>
+      <p>{{ stateLabels[data.order.state] }} · Customer #{{ data.order.customerId }} · {{ data.order.warehouse }}</p>
+      <div class="table-scroll order-detail-table" tabindex="0" aria-label="Order lines">
+        <table>
+          <thead><tr><th scope="col">Product</th><th scope="col" class="amount">Quantity</th><th scope="col" class="amount">Unit price</th><th scope="col" class="amount">Line total</th><th scope="col">Posted sale</th></tr></thead>
+          <tbody>@for (line of data.lines; track line.id) {
+            <tr><td><strong>{{ line.productName }}</strong> <small>{{ line.sku }}</small></td><td class="amount">{{ line.quantity }}</td>
+              <td class="amount">{{ line.unitPrice | currency:'INR' }}</td><td class="amount">{{ line.total | currency:'INR' }}</td>
+              <td>{{ line.postedSaleId === null ? 'Not posted' : '#' + line.postedSaleId }}</td></tr>
+          }</tbody>
+        </table>
+      </div>
+      <p class="order-total"><strong>Order total {{ data.order.total | currency:'INR' }}</strong> · Includes {{ data.order.tax | currency:'INR' }} tax</p>
+      @if (data.order.state === 'DELIVERED') { <p>Each posted sale line can be invoiced in the Invoices workspace using its sale ID.</p> }
+      @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
+      @if (pendingAction(); as action) {
+        <div class="order-confirm">
+          <strong>{{ actionLabels[action] }}?</strong>
+          @if (action === 'deliver') { <p>This deducts stock and posts each line as a sale in one transaction. Delivery cannot be undone here.</p> }
+          @else if (action === 'cancel') { <p>A cancelled order cannot be reopened. No stock has been posted.</p> }
+          @else { <p>This advances the quotation and does not post stock or a payment.</p> }
+          <div class="form-actions">
+            <button mat-button type="button" [disabled]="busy()" (click)="pendingAction.set(null)">Back</button>
+            <button mat-flat-button type="button" [disabled]="busy()" (click)="proceed()">{{ busy() ? 'Saving…' : 'Confirm' }}</button>
+          </div>
+        </div>
+      } @else {
+        <div class="form-actions">
+          <button mat-button type="button" cdkFocusInitial (click)="close()">Close</button>
+          @if (canManage) {
+            @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED') {
+              <button mat-button type="button" (click)="ask('cancel')">Cancel order</button>
+            }
+            @if (advance(data.order.state); as nextAction) {
+              <button mat-flat-button type="button" (click)="ask(nextAction)">{{ actionLabels[nextAction] }}</button>
+            }
+          }
+        </div>
+      }
+    </section>
+  </div>
+}

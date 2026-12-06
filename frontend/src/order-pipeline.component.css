@@ -1,0 +1,19 @@
+:host { display: block; min-width: 0; }
+.order-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.order-notice { color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: .65rem; padding: .6rem .8rem; margin-bottom: .75rem; }
+.order-modal p { color: var(--muted, #475569); font-size: .9rem; margin-top: .45rem; }
+.order-modal form { margin-top: 1rem; }
+.order-detail-table { margin-top: .9rem; }
+.order-lines { display: grid; gap: .65rem; margin-top: .85rem; }
+.order-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) auto; gap: .65rem; align-items: end; }
+.order-confirm { padding: .8rem; margin-top: .75rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--canvas); }
+.order-total { text-align: right; }
+.amount { text-align: right; font-variant-numeric: tabular-nums; }
+.status.delivered { color: #065f46; background: #d1fae5; }
+.status.cancelled { color: #374151; background: #e5e7eb; }
+@media (max-width: 600px) {
+  .order-toolbar { flex-direction: column; align-items: stretch; }
+  .order-actions { justify-content: flex-start; }
+  .order-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .order-line button { grid-column: 1/-1; justify-self: start; }
+}

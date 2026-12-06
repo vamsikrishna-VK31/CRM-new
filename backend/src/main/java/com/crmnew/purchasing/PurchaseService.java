@@ -30,19 +30,22 @@ public class PurchaseService {
     public record VendorView(long id, Long version, String code, String name, String email, String phone) {}
     public record OrderSummary(long id, String reference, long vendorId, String vendor, String warehouse, String status,
                                BigDecimal subtotal, Instant createdAt, Instant orderedAt, Instant receivedAt) {}
-    public record LineView(long productId, String sku, String product, long quantity, BigDecimal unitCost) {}
+    public record LineView(long productId, String sku, String product, long quantity, BigDecimal unitCost,
+                           long returnedQuantity, long returnableQuantity) {}
     public record OrderDetail(OrderSummary order, List<LineView> lines) {}
 
     private final VendorRepository vendors;
     private final PurchaseOrderRepository orders;
     private final ProductRepository products;
     private final CatalogService catalog;
+    private final PurchaseReturnService returns;
 
-    public PurchaseService(VendorRepository vendors, PurchaseOrderRepository orders, ProductRepository products, CatalogService catalog) {
+    public PurchaseService(VendorRepository vendors, PurchaseOrderRepository orders, ProductRepository products, CatalogService catalog, PurchaseReturnService returns) {
         this.vendors = vendors;
         this.orders = orders;
         this.products = products;
         this.catalog = catalog;
+        this.returns = returns;
     }
 
     public Page<VendorView> vendors(int page, int size) {
@@ -158,9 +161,14 @@ public class PurchaseService {
             p.subtotal, p.createdAt, p.orderedAt, p.receivedAt);
     }
 
-    private static OrderDetail detail(PurchaseOrder p) {
-        return new OrderDetail(summary(p), p.lines.stream()
-            .map(l -> new LineView(l.productId, l.sku, l.productName, l.quantity, l.unitCost)).toList());
+    private OrderDetail detail(PurchaseOrder p) {
+        boolean received = p.status == PurchaseOrder.Status.RECEIVED;
+        Map<Long, Long> returned = received ? returns.quantities(p.id) : Map.of();
+        return new OrderDetail(summary(p), p.lines.stream().map(l -> {
+            long done = returned.getOrDefault(l.productId, 0L);
+            return new LineView(l.productId, l.sku, l.productName, l.quantity, l.unitCost, done,
+                received ? l.quantity - done : 0);
+        }).toList());
     }
 
     private static Pageable page(int page, int size, Sort sort) {

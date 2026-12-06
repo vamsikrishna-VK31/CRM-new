@@ -12,6 +12,7 @@
     </div>
   </div>
   @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
+  @if (downloadError()) { <p class="error alert" role="alert">{{ downloadError() }}</p> }
   @if (success()) { <p class="invoice-success" role="status">{{ success() }}</p> }
   @if (loading()) {
     <p class="empty" role="status">Loading invoices…</p>
@@ -23,7 +24,7 @@
             <th scope="col">Invoice</th><th scope="col">Posted sale</th><th scope="col">Issued</th>
             <th scope="col">Due</th><th scope="col" class="number">Total</th>
             <th scope="col" class="number">Paid</th><th scope="col" class="number">Outstanding</th>
-            <th scope="col">Status</th>
+            <th scope="col">Status</th><th scope="col">Document</th>
           </tr>
         </thead>
         <tbody>
@@ -39,6 +40,10 @@
               <td><span class="status" [class.overdue]="invoice.overdue" [class.paid]="invoice.status === 'PAID'">
                 {{ label(invoice) }}
               </span></td>
+              <td><button mat-button type="button" [disabled]="downloading() !== null"
+                  [attr.aria-label]="'Download PDF for ' + invoice.number" (click)="download(invoice)">
+                {{ downloading() === invoice.id ? 'Downloading…' : 'Download PDF' }}
+              </button></td>
             </tr>
           }
         </tbody>

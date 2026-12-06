@@ -10,8 +10,12 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api")
 public class PurchaseController {
     private final PurchaseService purchases;
+    private final PurchaseReturnService returns;
 
-    public PurchaseController(PurchaseService purchases) { this.purchases = purchases; }
+    public PurchaseController(PurchaseService purchases, PurchaseReturnService returns) {
+        this.purchases = purchases;
+        this.returns = returns;
+    }
 
     @GetMapping("/vendors")
     Page<PurchaseService.VendorView> vendors(@RequestParam(defaultValue = "0") int page,
@@ -42,6 +46,19 @@ public class PurchaseController {
 
     @PostMapping("/purchases/{id}/order")
     PurchaseService.OrderDetail order(@PathVariable long id) { return purchases.order(id); }
+
+    @GetMapping("/purchases/{id}/returns")
+    Page<PurchaseReturnService.ReturnView> returns(@PathVariable long id,
+        @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size) {
+        return returns.list(id, page, size);
+    }
+
+    // A replay returns the same immutable record, so use 200 for both initial and replay responses.
+    @PostMapping("/purchases/{id}/returns")
+    PurchaseReturnService.ReturnView recordReturn(@PathVariable long id,
+            @Valid @RequestBody PurchaseReturnService.ReturnInput input, Principal actor) {
+        return returns.post(id, input, actor.getName());
+    }
 
     @PostMapping("/purchases/{id}/receive")
     PurchaseService.OrderDetail receive(@PathVariable long id, Principal actor) {

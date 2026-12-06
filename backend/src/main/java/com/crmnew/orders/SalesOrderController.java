@@ -1,0 +1,51 @@
+package com.crmnew.orders;
+
+import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.*;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+import java.security.Principal;
+import java.util.Locale;
+
+@RestController
+@RequestMapping("/api/orders")
+public class SalesOrderController {
+    private final SalesOrderService service;
+    public SalesOrderController(SalesOrderService service) { this.service = service; }
+
+    @GetMapping
+    public SalesOrderService.OrderPage list(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size) {
+        return service.list(page, size);
+    }
+    @GetMapping("/{id}")
+    public SalesOrderService.OrderDetail detail(@PathVariable long id) { return service.get(id); }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public SalesOrderService.OrderDetail quote(@Valid @RequestBody SalesOrderService.QuoteRequest request, Principal user) {
+        return service.quote(request, user.getName());
+    }
+
+    @PostMapping("/{id}/{action:approve|order|deliver|cancel}")
+    public SalesOrderService.OrderDetail transit(@PathVariable long id, @PathVariable String action, Principal user) {
+        return service.transition(id, SalesOrderService.Action.valueOf(action.toUpperCase(Locale.ROOT)), user.getName());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail businessError(ResponseStatusException error) {
+        return ProblemDetail.forStatusAndDetail(error.getStatusCode(),
+                error.getReason() == null ? "Unable to complete the sales order operation." : error.getReason());
+    }
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public ProblemDetail invalid() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Check customer, warehouse, product, quantity or page details.");
+    }
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail conflict() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Order and posting records conflict. Refresh before retrying.");
+    }
+}

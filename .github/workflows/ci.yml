@@ -33,6 +33,38 @@ jobs:
           name: backend-test-reports
           path: backend/target/surefire-reports/
           if-no-files-found: ignore
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: crmtest
+          POSTGRES_USER: crmtest
+          POSTGRES_PASSWORD: crm-test-db-password
+        options: >-
+          --health-cmd "pg_isready -U crmtest -d crmtest"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      CRM_DB_URL: jdbc:postgresql://localhost:5432/crmtest
+      CRM_DB_USERNAME: crmtest
+      CRM_DB_PASSWORD: crm-test-db-password
+      CRM_ADMIN_PASSWORD: CI-Only-Admin-Password
+      CRM_JWT_SECRET: CI-Only-Unique-Test-Secret-At-Least-32-Bytes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Migrate PostgreSQL and validate the application schema
+        working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress -Dtest=PostgresSchemaIntegrationTest test
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20

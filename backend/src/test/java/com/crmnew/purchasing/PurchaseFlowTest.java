@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PurchaseFlowTest {
     @Autowired PurchaseService purchases;
+    @Autowired PurchaseReturnService returns;
     @Autowired CatalogService catalog;
     @Autowired StockMovementRepository movements;
     @Autowired ProductRepository products;
@@ -119,6 +120,64 @@ class PurchaseFlowTest {
         long a = addProduct();
         assertEquals(HttpStatus.BAD_REQUEST,
             assertThrows(ResponseStatusException.class, () -> draft("BLR", line(a, 2), line(a, 1))).getStatusCode());
+    }
+
+    @Test
+    void exactReturnRetryIsIdempotentAndExcessReturnIsRejected() {
+        long product = addProduct();
+        String warehouse = "BLR-" + shortKey().toUpperCase(java.util.Locale.ROOT);
+        long id = draft(warehouse, line(product, 5)).order().id();
+        assertEquals(HttpStatus.CONFLICT,
+            assertThrows(ResponseStatusException.class, () -> returns.post(id, returnRequest("RT-NEW-" + shortKey(), product, 1), "admin")).getStatusCode());
+        purchases.order(id);
+        purchases.receive(id, "admin");
+
+        String reference = "RT-" + shortKey();
+        var input = returnRequest(reference, product, 2);
+        var first = returns.post(id, input, "admin");
+        assertEquals(first.id(), returns.post(id, input, "admin").id());
+        assertEquals(new BigDecimal("20.00"), first.subtotal());
+        assertEquals(3, movements.balance(product, warehouse));
+        assertEquals(1, returns.list(id, 0, 25).getTotalElements());
+        var detail = purchases.detail(id);
+        assertEquals(new BigDecimal("50.00"), detail.order().subtotal());
+        assertEquals(2, detail.lines().getFirst().returnedQuantity());
+        assertEquals(3, detail.lines().getFirst().returnableQuantity());
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> returns.post(id, returnRequest(reference, product, 1), "admin")).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> returns.post(id, returnRequest("RT-EXCESS-" + shortKey(), product, 4), "admin")).getStatusCode());
+        assertEquals(3, movements.balance(product, warehouse));
+    }
+
+    @Test
+    void returnRollsBackRecordAndEarlierStockDeductionWhenSecondProductIsUnavailable() {
+        long a = addProduct();
+        long b = addProduct();
+        String warehouse = "BLR-" + shortKey().toUpperCase(java.util.Locale.ROOT);
+        long id = draft(warehouse, line(a, 2), line(b, 2)).order().id();
+        purchases.order(id);
+        purchases.receive(id, "admin");
+        catalog.move(new CatalogService.StockInput(b, warehouse, 2, CatalogService.Direction.OUT, "USED"), "admin");
+
+        var input = new PurchaseReturnService.ReturnInput("RT-" + shortKey(), "Incorrect items",
+            List.of(new PurchaseReturnService.ReturnLineInput(a, 1), new PurchaseReturnService.ReturnLineInput(b, 1)));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> returns.post(id, input, "admin")).getStatusCode());
+        assertEquals(2, movements.balance(a, warehouse));
+        assertEquals(0, movements.balance(b, warehouse));
+        assertEquals(0, returns.list(id, 0, 25).getTotalElements());
+        assertEquals(0, purchases.detail(id).lines().getFirst().returnedQuantity());
+
+        catalog.move(new CatalogService.StockInput(b, warehouse, 1, CatalogService.Direction.IN, "RESTOCK"), "admin");
+        assertNotNull(returns.post(id, input, "admin"));
+        assertEquals(1, movements.balance(a, warehouse));
+    }
+
+    private PurchaseReturnService.ReturnInput returnRequest(String reference, long product, long quantity) {
+        return new PurchaseReturnService.ReturnInput(reference, "Incorrect items",
+            List.of(new PurchaseReturnService.ReturnLineInput(product, quantity)));
     }
 
     private PurchaseService.OrderDetail draft(String warehouse, PurchaseService.LineInput... lines) {

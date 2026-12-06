@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.*;
 
-final class ReportFiles {
+public final class ReportFiles {
     enum Format {
         CSV("text/csv;charset=UTF-8"),
         XLSX("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
@@ -95,8 +95,18 @@ final class ReportFiles {
         zip.putNextEntry(new ZipEntry(path));zip.write(xml.getBytes(StandardCharsets.UTF_8));zip.closeEntry();
     }
 
+    /** Renders a bounded list of plain text lines as a business-document PDF. */
+    public static byte[] documentPdf(String title, String note, List<String> lines) {
+        var document = new ReportService.Report(title, note, List.of(new ReportService.Column("Details", "text")),
+                lines.stream().map(line -> List.<Object>of(line)).toList(), 0, lines.size(), false, null, null);
+        return pdf(document, false);
+    }
+
     // Plain, paginated PDF with fixed object references. Rich Unicode is preserved by XLSX/CSV.
     private static byte[] pdf(ReportService.Report r) {
+        return pdf(r, true);
+    }
+    private static byte[] pdf(ReportService.Report r, boolean report) {
         final int perPage=40;
         int pages=Math.max(1,(r.rows().size()+perPage-1)/perPage);
         List<byte[]> objects=new ArrayList<>();
@@ -109,11 +119,11 @@ final class ReportFiles {
             objects.add(ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(5+2*i)+" 0 R >>"));
             StringBuilder lines=new StringBuilder("BT /F1 9 Tf 12 TL 24 563 Td\n");
             pdfLine(lines,"CRM-New  |  "+r.name()+"  |  Page "+(i+1)+" of "+pages);
-            pdfLine(lines,r.from()==null?"Current view":r.from()+" to "+r.to()+" (IST)");
+            if (report) pdfLine(lines,r.from()==null?"Current view":r.from()+" to "+r.to()+" (IST)");
             pdfLine(lines,r.note());
-            pdfLine(lines,"Long cells are shortened; use CSV or XLSX for complete text and Unicode.");
+            if (report) pdfLine(lines,"Long cells are shortened; use CSV or XLSX for complete text and Unicode.");
             pdfLine(lines,"");
-            pdfLine(lines,pdfRow(labels(r),r.columns().size()));
+            if (report) pdfLine(lines,pdfRow(labels(r),r.columns().size()));
             int start=i*perPage,end=Math.min(r.rows().size(),start+perPage);
             for(int j=start;j<end;j++) pdfLine(lines,pdfRow(r.rows().get(j),r.columns().size()));
             if(r.rows().isEmpty()) pdfLine(lines,"No records match the report.");
