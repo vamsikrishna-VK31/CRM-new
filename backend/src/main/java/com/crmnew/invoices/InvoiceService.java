@@ -39,6 +39,7 @@ public class InvoiceService {
     public record IssueRequest(@NotNull @Positive Long saleId, LocalDate dueDate) {}
     public record ConsolidatedRequest(@NotNull @Size(min=2,max=30) List<@NotNull @Positive Long> saleIds, LocalDate dueDate) {}
     public enum Status { OPEN, PART_PAID, PAID, CREDITED }
+    public enum BalanceFilter { ALL, OUTSTANDING, OVERDUE }
     public record InvoiceItem(long saleId,String saleReference,long productId,long quantity,
                               BigDecimal subtotal,BigDecimal tax,BigDecimal total,BigDecimal outstanding,
                               String itemName,String itemSku,BigDecimal unitPrice,BigDecimal lineDiscount) {}
@@ -156,10 +157,15 @@ public class InvoiceService {
     }
 
     @Transactional(readOnly = true,isolation=Isolation.REPEATABLE_READ)
-    public InvoicePage list(int page, int size) {
-        if (page<0 || page>100_000 || size<1 || size>100)
-            throw failure(HttpStatus.BAD_REQUEST,"Use a non-negative page and a page size from 1 to 100.");
-        var records=invoices.findAll(PageRequest.of(page,size,Sort.by("id").descending()));
+    public InvoicePage list(int page, int size, String query, BalanceFilter balance) {
+        if (page<0 || page>100_000 || size<1 || size>100 || query.length()>80)
+            throw failure(HttpStatus.BAD_REQUEST,"Use a search of at most 80 characters and a page size from 1 to 100.");
+        var pageable=PageRequest.of(page,size,Sort.by("id").descending());
+        String phrase=query.strip().toLowerCase(Locale.ROOT);
+        String pattern=phrase.isEmpty()?"":"%"+phrase.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
+        var records=phrase.isEmpty()&&balance==BalanceFilter.ALL ? invoices.findAll(pageable)
+                : invoices.filter(pattern,balance!=BalanceFilter.ALL,balance==BalanceFilter.OVERDUE,
+                        LocalDate.now(BUSINESS_ZONE),pageable);
         return new InvoicePage(views(records.getContent()),records.getNumber(),records.getSize(),records.getTotalElements(),records.getTotalPages());
     }
 

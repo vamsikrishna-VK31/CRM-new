@@ -21,7 +21,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Employees | Paged directory, department, active state, editable attendance and role-scoped assignments for leads and pipeline records. Historical release and completion evidence is retained since capture; missing older data is not inferred. |
 | Supplier settlement | Manual payments sent and cash refunds received against pre-tax received goods value. Linked supplier returns adjust the due amount or create supplier credit; manual multi-order allocation, supplier invoice evidence and exact debit matching, not live bank action or statutory supplier accounting. |
 | Reconciliation | Import a bounded CSV of incoming credits, then manually link each to one exact recorded non-cash payment. Versioned matching and unlinking are audited and do not edit payment records or move money. |
-| Notifications | In-app current risk alerts, durable scheduled occurrences for task/lead reminders and newly recorded customers/pipeline records, with per-account read status. No email or SMS delivery. |
+| Notifications | In-app current risk alerts, durable scheduled occurrences for task/lead reminders and newly recorded customers/pipeline records, with per-account read status. Owners can enable each built-in rule and set task/lead advance days. No email or SMS delivery. |
 | Administration | Persistent role-scoped accounts, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, persisted revocation, one-time administrator-assisted password recovery, optional authenticator MFA, and restrict-only controls for sensitive role actions. |
 | Deployment foundations | Lockfile and CI test/build, local Compose example, PostgreSQL Flyway schema and indexes, a PostgreSQL migration-validation CI job, private app health probes, and a [production runbook](production-runbook.md). |
 
@@ -38,6 +38,9 @@ posted unit prices, discounts, subtotal and tax. Configure the seller identity b
 bills for customers. Earlier bills show their original totals but do not infer missing party
 or item details. The PDF uses Western glyphs and marks unsupported characters; source snapshots
 remain intact in the application. This is a standard invoice PDF, not a statutory GST e-invoice.
+
+Search issued bills by number, sale reference or captured buyer name, and filter to outstanding
+or overdue balances. Search and balance filtering apply before pagination.
 
 ## Customer cash billing
 

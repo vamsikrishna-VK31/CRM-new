@@ -165,6 +165,14 @@ def main():
         last.get_by_role("link", name="Business Intelligence", exact=True).click()
         expect(last.get_by_role("heading", name="Recorded cash movement", exact=True)).to_be_visible()
         last.get_by_role("link", name="Invoices", exact=True).click()
+        search = last.get_by_label("Search invoices", exact=True)
+        search.fill("no invoice named this")
+        last.get_by_role("button", name="Apply filters", exact=True).click()
+        expect(last.get_by_text("No invoices match these filters", exact=True)).to_be_visible()
+        search.fill("sYnThEtIc crM")
+        last.get_by_label("Balance", exact=True).select_option("OUTSTANDING")
+        last.get_by_role("button", name="Apply filters", exact=True).click()
+        expect(last.get_by_role("button", name="Download PDF for " + invoice["number"], exact=True)).to_be_visible()
         invoice_button = last.get_by_role("button", name="Download PDF for " + invoice["number"], exact=True)
         with last.expect_download() as invoice_file:
             invoice_button.click()
@@ -215,6 +223,9 @@ def main():
         submit.click()
         expect(cash).to_have_count(0)
         assert api.request("/invoices/" + str(invoice["id"]))["status"] == "PAID"
+        expect(last.get_by_text("No invoices match these filters", exact=True)).to_be_visible()
+        last.get_by_role("button", name="Clear filters", exact=True).click()
+        expect(invoice_button).to_be_visible()
         retry = {"reference": "CASH-SMOKE-FINAL", "amount": 78, "method": "CASH"}
         first_retry = api.request(f"/sales/{sale}/payments", retry, expected=201)
         second_retry = api.request(f"/sales/{sale}/payments", retry, expected=201)
@@ -254,6 +265,16 @@ def main():
         expect(summary).to_contain_text("Cash received:")
         expect(summary).to_contain_text("118.00")
         expect(summary).to_contain_text("Receipts: 2")
+
+        last.get_by_role("link", name="Notifications", exact=True).click()
+        expect(last.get_by_role("heading", name="In-app workflow rules", exact=True)).to_be_visible()
+        rule = last.get_by_role("form", name="Task reminders", exact=True)
+        rule.get_by_label("Days early", exact=True).fill("3")
+        rule.get_by_role("button", name="Save Task reminders", exact=True).click()
+        expect(last.get_by_text("Task reminders updated.", exact=True)).to_be_visible()
+        last.get_by_role("button", name="Reload rules", exact=True).click()
+        expect(rule.get_by_label("Days early", exact=True)).to_have_value("3")
+        assert api.request("/notifications/rules")[0]["advanceDays"] == 3
 
         first.get_by_role("button", name="Close", exact=True).click()
         first.get_by_role("link", name="Account security", exact=True).click()

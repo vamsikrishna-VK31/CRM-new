@@ -22,8 +22,10 @@ public class InvoiceController {
 
     @GetMapping
     public InvoiceService.InvoicePage list(@RequestParam(defaultValue = "0") int page,
-                                           @RequestParam(defaultValue = "25") int size) {
-        return invoices.list(page, size);
+                                           @RequestParam(defaultValue = "25") int size,
+                                           @RequestParam(defaultValue = "") String q,
+                                           @RequestParam(defaultValue = "ALL") InvoiceService.BalanceFilter balance) {
+        return invoices.list(page, size, q, balance);
     }
 
     @GetMapping("/{id}")
@@ -62,7 +64,7 @@ public class InvoiceController {
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
             MethodArgumentTypeMismatchException.class})
     public ProblemDetail badRequest() {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Check the sale ID, due date (YYYY-MM-DD), or page parameters.");
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Check the sale ID, due date (YYYY-MM-DD), balance filter, or page parameters.");
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

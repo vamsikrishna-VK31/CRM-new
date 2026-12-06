@@ -11,6 +11,16 @@
       }
     </div>
   </div>
+  <form class="invoice-search" (ngSubmit)="applyFilter()">
+    <label>Search invoices <input type="search" name="invoiceSearch" [(ngModel)]="searchDraft"
+      maxlength="80" placeholder="Invoice number, buyer or sale reference"></label>
+    <label>Balance <select name="balance" aria-label="Balance" [(ngModel)]="balanceDraft">
+      <option value="ALL">All invoices</option><option value="OUTSTANDING">Outstanding only</option>
+      <option value="OVERDUE">Overdue only</option>
+    </select></label>
+    <button mat-button type="submit" [disabled]="loading()">Apply filters</button>
+    @if(filtered()){ <button mat-button type="button" (click)="clearFilter()" [disabled]="loading()">Clear filters</button> }
+  </form>
   @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
   @if (downloadError()) { <p class="error alert" role="alert">{{ downloadError() }}</p> }
   @if (success()) { <p class="invoice-success" role="status">{{ success() }}</p> }
@@ -77,8 +87,13 @@
     </ul>
   } @else if (!error()) {
     <div class="empty">
-      <strong>No invoices have been issued</strong>
-      <p>Issue an invoice for one or more posted sales from the same customer.</p>
+      @if(filtered()){
+        <strong>No invoices match these filters</strong>
+        <p>Try a different search or balance filter.</p>
+      } @else {
+        <strong>No invoices have been issued</strong>
+        <p>Issue an invoice for one or more posted sales from the same customer.</p>
+      }
     </div>
   }
   @if (totalPages() > 1) {

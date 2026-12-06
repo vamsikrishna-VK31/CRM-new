@@ -77,6 +77,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.PUT, "/api/reconciliation/*/unmatch").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
                     .requestMatchers("/api/collections/**", "/api/analytics/**", "/api/reconciliation/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers("/api/dashboard/**", "/api/reports/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers("/api/notifications/rules", "/api/notifications/rules/**").hasAnyAuthority(ADMIN, OWNER)
                     .requestMatchers("/api/employees/**", "/api/notifications/**").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers(HttpMethod.GET, "/api/search").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
                     .requestMatchers("/api/orders/approval-policy").hasAnyAuthority(ADMIN, OWNER)

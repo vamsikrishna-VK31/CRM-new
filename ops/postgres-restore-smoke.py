@@ -48,6 +48,8 @@ def run(mode, port):
             receipts = [pool.submit(post_same_receipt) for _ in range(2)]
             left, right = [receipt.result() for receipt in receipts]
         assert left["id"] == right["id"], "Parallel retries must return the same stored receipt"
+        rule = request("/notifications/rules/TASK_DUE", {"enabled": True, "advanceDays": 2, "revision": 0}, method="PUT")
+        assert rule["revision"] == 1 and rule["advanceDays"] == 2
         catalog = request(f"/products/{product}")
         request(f"/products/{product}", {"sku":catalog["sku"], "name":catalog["name"], "unitPrice":120,
             "unitCost":50, "taxRate":0, "reorderLevel":1, "active":True,"version":catalog["version"]}, method="PUT")
@@ -61,6 +63,12 @@ def run(mode, port):
         assert len(rows) == 1, "Expected one restored invoice"
         # The invoice report schema places the paid and outstanding amounts after credits.
         assert Decimal(str(rows[0][8])) == 40 and Decimal(str(rows[0][9])) == 60, "Restored invoice amounts differ"
+        filtered = request("/invoices?q=synthetic%20restore&balance=OUTSTANDING")
+        assert filtered["totalElements"] == 1
+        assert request("/invoices?q=%25&balance=OUTSTANDING")["totalElements"] == 0
+        assert request("/invoices?balance=OVERDUE")["totalElements"] == 0
+        rules = request("/notifications/rules")
+        assert rules[0]["advanceDays"] == 2 and rules[0]["revision"] == 1 and rules[0]["changedBy"] == "admin"
         stored = request("/invoices")["content"][0]
         assert stored["buyerName"] == "Synthetic Restore Buyer"
         assert stored["lines"][0]["itemName"] == "Synthetic Restore Item"

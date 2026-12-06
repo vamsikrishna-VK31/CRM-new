@@ -5,7 +5,7 @@ server-side scan records one occurrence per alert type, source record and busine
 configured organization (`default`). It uses Asia/Kolkata dates, not each browser's time zone. It does not
 send emails, SMS, webhooks or calendar invites, and does not execute user-supplied actions.
 
-- Due tasks appear on the due date while still open. After that, the existing overdue task alert applies.
+- By default, due tasks appear on the due date while still open. After that, the existing overdue task alert applies.
 - Lead follow-ups appear when due while the lead is open and still has the same follow-up date.
 - New customers use a real creation timestamp; existing customers without one stay undated and never
   produce a fabricated "new customer" alert. Sales pipeline alerts use the original order record's
@@ -19,6 +19,11 @@ send emails, SMS, webhooks or calendar invites, and does not execute user-suppli
 
 The job initializes after sixty seconds and scans every five minutes after the prior run finishes.
 Deployment operators can set `crm.workflow.enabled=false` or adjust `crm.workflow.initial-delay-ms`
-and `crm.workflow.delay-ms`. This setting does not turn off existing live alerts. Schedule and retention
-are deployment policy, not user-configurable automation. Use a monitored worker/data-retention policy if
+and `crm.workflow.delay-ms`. This setting does not turn off existing live alerts. Scan frequency and retention
+remain deployment policy. Owners and super admins can configure the four built-in rules in
+**Notifications → In-app workflow rules**. Task and lead reminders can appear 0–14 days before
+the due date; new-record rules can be enabled or disabled. Settings are versioned; the latest
+editor and timestamp are recorded. Disabling or narrowing a rule hides affected reminders while
+keeping existing events and read markers. Re-enabling a rule processes sources in its normal
+catch-up window; it does not replay external actions. This is not a general workflow designer. Use a monitored worker/data-retention policy if
 moving beyond one organization.

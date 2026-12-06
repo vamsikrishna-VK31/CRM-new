@@ -39,7 +39,7 @@ workflow or a production installation.
 
 ## Do not infer these from the checklist
 
-- In-app reminders cover predefined events; there is no general workflow designer.
+- In-app reminders cover configurable built-in rules; there is no general workflow designer.
 - Fixed roles with restrictions are not a fully custom role/permission model. The current release
   is designed for a single business per deployment.
 - The Angular shell uses signals and RxJS, with Node-run unit tests and Playwright browser

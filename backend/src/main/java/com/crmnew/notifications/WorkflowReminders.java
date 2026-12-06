@@ -18,10 +18,11 @@ class WorkflowReminders {
     private static final int CATCHUP_DAYS=7;
     private final EntityManager db;
     private final WorkflowAlertRepository alerts;
+    private final WorkflowRules rules;
     private final TransactionTemplate independent;
 
-    WorkflowReminders(EntityManager db,WorkflowAlertRepository alerts,PlatformTransactionManager transactions){
-        this.db=db;this.alerts=alerts;
+    WorkflowReminders(EntityManager db,WorkflowAlertRepository alerts,WorkflowRules rules,PlatformTransactionManager transactions){
+        this.db=db;this.alerts=alerts;this.rules=rules;
         independent=new TransactionTemplate(transactions);
         independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -41,29 +42,30 @@ class WorkflowReminders {
 
     private List<Candidate> candidates(Instant now,LocalDate today,LocalDate first){
         List<Candidate> result=new ArrayList<>();
-        due(WorkflowAlert.Type.TASK_DUE, """
+        var config=rules.snapshot();
+        if(config.get(WorkflowAlert.Type.TASK_DUE).enabled()) due(WorkflowAlert.Type.TASK_DUE, """
                 select t.id,t.dueDate,t.createdBy from CrmTask t
                 where t.state=OPEN and t.dueDate between :first and :today
                   and not exists(select w.id from WorkflowAlert w where w.workspaceKey=:workspace and w.type=:type
                                and w.subjectId=t.id and w.occurrenceDate=t.dueDate)
                 order by t.dueDate,t.id
-                """,today,first,result);
-        due(WorkflowAlert.Type.LEAD_FOLLOWUP, """
+                """,today.plusDays(config.get(WorkflowAlert.Type.TASK_DUE).advanceDays()),first,result);
+        if(config.get(WorkflowAlert.Type.LEAD_FOLLOWUP).enabled()) due(WorkflowAlert.Type.LEAD_FOLLOWUP, """
                 select c.id,c.followUp,c.createdBy from Contact c
                 where c.kind=LEAD and (c.stage is null or (c.stage<>WON and c.stage<>LOST))
                   and c.followUp between :first and :today
                   and not exists(select w.id from WorkflowAlert w where w.workspaceKey=:workspace and w.type=:type
                                and w.subjectId=c.id and w.occurrenceDate=c.followUp)
                 order by c.followUp,c.id
-                """,today,first,result);
+                """,today.plusDays(config.get(WorkflowAlert.Type.LEAD_FOLLOWUP).advanceDays()),first,result);
         Instant cutoff=first.atStartOfDay(BUSINESS_ZONE).toInstant();
-        newRecords(WorkflowAlert.Type.NEW_CUSTOMER, """
+        if(config.get(WorkflowAlert.Type.NEW_CUSTOMER).enabled()) newRecords(WorkflowAlert.Type.NEW_CUSTOMER, """
                 select c.id,c.createdAt,c.createdBy from Contact c
                 where c.kind=CUSTOMER and c.createdAt between :cutoff and :now
                   and not exists(select w.id from WorkflowAlert w where w.workspaceKey=:workspace and w.type=:type and w.subjectId=c.id)
                 order by c.createdAt,c.id
                 """,cutoff,now,result);
-        newRecords(WorkflowAlert.Type.NEW_ORDER, """
+        if(config.get(WorkflowAlert.Type.NEW_ORDER).enabled()) newRecords(WorkflowAlert.Type.NEW_ORDER, """
                 select o.id,o.createdAt,o.createdBy from SalesOrder o
                 where o.createdAt between :cutoff and :now
                   and not exists(select w.id from WorkflowAlert w where w.workspaceKey=:workspace and w.type=:type and w.subjectId=o.id)

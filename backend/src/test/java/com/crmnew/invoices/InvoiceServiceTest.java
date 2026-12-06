@@ -42,7 +42,7 @@ class InvoiceServiceTest {
         assertThat(initial.status()).isEqualTo(InvoiceService.Status.PART_PAID);
         assertThat(initial.dueDate()).isEqualTo(initial.issuedDate().plusDays(30));
         assertThat(invoices.countOutstanding()).isEqualTo(1);
-        assertThat(service.list(0, 25).content()).containsExactly(initial);
+        assertThat(service.list(0, 25, "", InvoiceService.BalanceFilter.ALL).content()).containsExactly(initial);
 
         sale.paid = new BigDecimal("118.00");
         sales.saveAndFlush(sale);

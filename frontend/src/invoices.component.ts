@@ -18,6 +18,7 @@ type Invoice = {
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type SaleChoice = { id: number; reference: string; total: number; paid: number };
 const PAGE_SIZE = 25;
+type BalanceFilter = 'ALL' | 'OUTSTANDING' | 'OVERDUE';
 
 @Component({
   selector: 'crm-invoices',
@@ -59,6 +60,10 @@ export class InvoicesComponent implements OnChanges {
   dueDate = '';
   consolidate = false;
   saleIds = '';
+  searchDraft = '';
+  balanceDraft: BalanceFilter = 'ALL';
+  private readonly filter = signal<{ q: string; balance: BalanceFilter }>({ q: '', balance: 'ALL' });
+  readonly filtered = () => this.filter().q !== '' || this.filter().balance !== 'ALL';
 
   ngOnChanges(): void {
     if (!this.token) return;
@@ -71,15 +76,33 @@ export class InvoicesComponent implements OnChanges {
     this.loading.set(true);
     this.error.set('');
     this.listRequest = this.http.get<Page<Invoice>>('/api/invoices', {
-      headers: this.headers(), params: { page: this.page(), size: PAGE_SIZE }
+      headers: this.headers(), params: { page: this.page(), size: PAGE_SIZE, ...this.filter() }
     }).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.loading.set(false))).subscribe({
       next: value => {
+        const last = Math.max(0, value.totalPages - 1);
+        if (this.page() > last) {
+          this.page.set(last);
+          this.load();
+          return;
+        }
         this.rows.set(value.content);
         this.count.set(value.totalElements);
         this.totalPages.set(value.totalPages);
       },
       error: error => this.error.set(this.errorMessage(error, 'Unable to load invoices.'))
     });
+  }
+
+  applyFilter(): void {
+    this.filter.set({ q: this.searchDraft.trim(), balance: this.balanceDraft });
+    this.page.set(0);
+    this.load();
+  }
+
+  clearFilter(): void {
+    this.searchDraft = '';
+    this.balanceDraft = 'ALL';
+    this.applyFilter();
   }
 
   move(by: number): void {
