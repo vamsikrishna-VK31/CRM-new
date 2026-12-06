@@ -1,0 +1,39 @@
+import {Component,OnChanges,OnDestroy,Input,inject,signal} from '@angular/core';
+import {HttpClient,HttpHeaders} from '@angular/common/http';
+import {FormsModule} from '@angular/forms';
+import {CurrencyPipe,DatePipe} from '@angular/common';
+import {MatButtonModule} from '@angular/material/button';
+import {Subscription} from 'rxjs';
+type Sale={id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;postedAt:string};
+type Payment={id:number;saleId:number;reference:string;amount:number;method:string;recordedAt:string};
+type Page<T>={content:T[];totalElements:number};
+@Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule],template:`
+<article class="panel">
+<div class="table-toolbar"><div><h2>{{payments?'Payment history':'Posted sales'}}</h2><small>{{total()}} records</small></div><button mat-button (click)="load()">Refresh</button><button mat-flat-button (click)="open()">{{payments?'Record payment':'Post sale'}}</button></div>
+@if(error()){<p class="error alert" role="alert">{{error()}}</p>}
+@if(loading()){<p class="empty">Loading transactions…</p>} @else {
+<div class="table-scroll">@if(payments){<table><thead><tr><th>Reference</th><th>Sale ID</th><th>Method</th><th>Amount</th><th>Date</th></tr></thead><tbody>@for(p of receipts();track p.id){<tr><td>{{p.reference}}</td><td>{{p.saleId}}</td><td>{{p.method}}</td><td>{{p.amount|currency:'INR'}}</td><td>{{p.recordedAt|date:'medium'}}</td></tr>}</tbody></table>} @else {<table><thead><tr><th>Reference</th><th>Customer ID</th><th>Product ID</th><th>Warehouse</th><th>Qty</th><th>Tax</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Action</th></tr></thead><tbody>@for(s of sales();track s.id){<tr><td>{{s.reference}}</td><td>{{s.customerId}}</td><td>{{s.productId}}</td><td>{{s.warehouse}}</td><td>{{s.quantity}}</td><td>{{s.tax|currency:'INR'}}</td><td>{{s.total|currency:'INR'}}</td><td>{{s.paid|currency:'INR'}}</td><td>{{(s.total-s.paid)|currency:'INR'}}</td><td><button mat-button [disabled]="s.paid>=s.total" (click)="open(s.id)">Record payment</button></td></tr>}</tbody></table>}</div>
+@if(total()===0){<div class="empty">No transactions yet.</div>}
+}
+<div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()" (click)="move(1)">Next</button></div>
+</article>
+@if(editing()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Record transaction"><h2>{{payMode()?'Record payment':'Post sale'}}</h2><p>Posted transactions cannot be edited in this workspace.</p><form (ngSubmit)="save()"><div class="fields">
+<label>Unique reference<input name="reference" [(ngModel)]="reference" required maxlength="80"></label>
+@if(payMode()){<label>Sale ID<input name="saleId" type="number" min="1" [(ngModel)]="saleId" required></label><label>Amount (INR)<input name="amount" type="number" min="0.01" step="0.01" [(ngModel)]="amount" required></label><label>Payment method<select name="method" [(ngModel)]="method">@for(m of methods;track m){<option [value]="m">{{m}}</option>}</select></label>}
+@else {<label>Customer ID<input name="customerId" type="number" min="1" [(ngModel)]="customerId" required></label><label>Product ID<input name="productId" type="number" min="1" [(ngModel)]="productId" required></label><label>Warehouse<input name="warehouse" [(ngModel)]="warehouse" required maxlength="80"></label><label>Quantity<input name="quantity" type="number" min="1" step="1" [(ngModel)]="quantity" required></label>}
+</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="editing.set(false)">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Confirm transaction'}}</button></div></form></section></div>}
+`})
+export class SalesComponent implements OnChanges,OnDestroy {
+ @Input({required:true}) token=''; @Input() payments=false;
+ private http=inject(HttpClient);private read?:Subscription;private write?:Subscription;
+ sales=signal<Sale[]>([]);receipts=signal<Payment[]>([]);total=signal(0);page=signal(0);loading=signal(false);busy=signal(false);editing=signal(false);payMode=signal(false);error=signal('');
+ reference='';saleId:number|null=null;customerId:number|null=null;productId:number|null=null;warehouse='';quantity=1;amount:number|null=null;method='CASH';methods=['CASH','UPI','BANK_TRANSFER','CREDIT_CARD'];
+ private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token})}
+ ngOnChanges(){this.page.set(0);this.editing.set(false);this.load()}
+ ngOnDestroy(){this.read?.unsubscribe();this.write?.unsubscribe()}
+ load(){this.read?.unsubscribe();this.loading.set(true);this.error.set('');const suffix='?page='+this.page()+'&size=25';if(this.payments){this.read=this.http.get<Page<Payment>>('/api/payments'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.receipts.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}else{this.read=this.http.get<Page<Sale>>('/api/sales'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.sales.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}}
+ private failedLoad(){this.loading.set(false);this.error.set('Unable to load transactions.')}
+ move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
+ open(id?:number){this.payMode.set(this.payments||id!==undefined);this.saleId=id??null;this.reference='';this.customerId=null;this.productId=null;this.warehouse='';this.quantity=1;this.amount=null;this.method='CASH';this.error.set('');this.editing.set(true)}
+ save(){if(this.busy()||!this.reference.trim())return;const pay=this.payMode();if(pay?(!Number.isInteger(this.saleId)||!this.amount||this.amount<=0):(!Number.isInteger(this.customerId)||!Number.isInteger(this.productId)||!Number.isInteger(this.quantity)||this.quantity<1||!this.warehouse.trim())){this.error.set('Enter valid transaction details.');return}this.busy.set(true);this.error.set('');const url=pay?'/api/sales/'+this.saleId+'/payments':'/api/sales';const body=pay?{reference:this.reference,amount:this.amount,method:this.method}:{reference:this.reference,customerId:this.customerId,productId:this.productId,warehouse:this.warehouse,quantity:this.quantity};this.write=this.http.post(url,body,{headers:this.headers()}).subscribe({next:()=>{this.busy.set(false);this.editing.set(false);this.load()},error:e=>{this.busy.set(false);this.error.set(e.status===409?'Transaction conflicts with existing records, available stock or outstanding balance.':'Unable to record transaction. Verify details before retrying.')}})}
+}
