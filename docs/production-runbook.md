@@ -53,6 +53,12 @@ tunnel, port forward, proxy to a shared database, or production/staging credenti
 matching PostgreSQL server/client major versions and install `psql`, `pg_dump`, and `pg_restore`.
 This script is Linux-oriented and uses Bash and GNU `stat`.
 
+The CI restore smoke uses PostgreSQL 16 server and client tools. It owns a disposable local
+cluster, records a synthetic sale, invoice, and partial payment, runs the reconciliation below,
+then starts the app on the restored database and verifies the invoice balances and catalog lookup.
+To run it locally, put the matching PostgreSQL server and client tools on PATH and use
+`./ops/postgres-restore-smoke.sh path/to/packaged-crm.jar`. Run as a non-root user.
+
 1. Create two separate scratch databases in the same local cluster, such as
    `crm_rehearsal_source` and `crm_rehearsal_target`. Give the rehearsal role read access to
    the source and ownership of the empty target. Let the app migrate only the source, then
@@ -90,3 +96,28 @@ monitoring, the actual backup service, and recovery targets.
 
 References: [Spring Boot health endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)
 and [NGINX rate limiting](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html).
+
+## Browser smoke on an isolated workspace
+
+The browser-smoke job uses the project’s Compose deployment and disposable H2 data on the CI runner.
+It uses a randomized admin password, JWT key, and MFA encryption key, and records only synthetic
+quotes and accounts. It checks a mobile-sized role view, independent quotation reviewers, analytics
+navigation, and enrollment and sign-in with an authenticator. It also checks the skip link, mobile
+sidebar keyboard focus and Escape handling, and focus containment and restoration in the quote dialog.
+After signing in with MFA it reloads the workspace to verify session, route, and theme persistence.
+This is not a full accessibility audit, and does not test a physical camera, live providers,
+a production database, or TLS setup.
+
+For a local rehearsal, use a fresh, separately named Compose project. Do not reuse an existing
+workspace volume, use a port forward, or point the script at real customer data. With Compose
+serving its loopback origin and synthetic credentials in your test environment:
+
+```bash
+python -m pip install playwright==1.62.0
+python -m playwright install --with-deps chromium
+CRM_SMOKE_DISPOSABLE=1 CRM_SMOKE_ORIGIN=http://127.0.0.1:8080 python ops/browser-smoke.py
+```
+
+Provision the test stack with its own random `CRM_ADMIN_PASSWORD`, `CRM_JWT_SECRET`, and
+`CRM_MFA_KEY`. The smoke test requires a fresh workspace and creates fixture records. Retire only
+the disposable project and its synthetic volume after the rehearsal.

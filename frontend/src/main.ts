@@ -1,4 +1,4 @@
-import {Component, HostListener, computed, inject, signal, viewChild} from '@angular/core';
+import {Component, HostListener, Injector, afterNextRender, computed, inject, signal, viewChild} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {FormsModule} from '@angular/forms';
 import {HttpClient, HttpHeaders, provideHttpClient} from '@angular/common/http';
@@ -171,6 +171,7 @@ class App {
  readonly leadView=signal<'list'|'board'>(readPreference('lead-view')==='board'?'board':'list');
  private readonly boardComponent=viewChild(LeadBoardComponent);
  private readonly globalSearch=viewChild(GlobalSearchComponent);
+ private readonly injector=inject(Injector);
  readonly searchOpen=computed(()=>this.globalSearch()?.visible()??false);
  readonly conversionNotice=signal('');
  readonly timeline=signal<{kind:ContactKind;contactId:number;label:string;triggerId:string}|null>(null);
@@ -244,8 +245,15 @@ class App {
  closeNotifications(restore=true){if(!this.notificationsOpen())return;this.notificationsOpen.set(false);if(restore)requestAnimationFrame(()=>document.getElementById('notification-trigger')?.focus());}
  toggleTheme(){this.dark.update(v=>!v);writePreference('theme',this.dark()?'dark':'light')}
  toggleCompact(){this.compact.update(v=>!v);writePreference('sidebar',this.compact()?'compact':'expanded');this.query.set('')}
- openMobile(){this.mobile.set(true);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#sidebar-links .nav-search input')?.focus());}
- closeMobile(restore=false){if(!this.mobile())return;this.mobile.set(false);if(restore)requestAnimationFrame(()=>document.getElementById('mobile-menu-trigger')?.focus());}
+ openMobile(){
+  this.mobile.set(true);
+  afterNextRender(()=>{if(this.mobile())document.querySelector<HTMLElement>('#sidebar-links .nav-search input')?.focus();},{injector:this.injector});
+ }
+ closeMobile(restore=false){
+  if(!this.mobile())return;
+  this.mobile.set(false);
+  if(restore)afterNextRender(()=>{if(!this.mobile())document.getElementById('mobile-menu-trigger')?.focus();},{injector:this.injector});
+ }
  skip(event:Event){event.preventDefault();document.getElementById('workspace-content')?.focus();}
  select(label:string,focus=false,saveLocation=true){if(!isWorkspaceVisible(this.role(),label))return;const href=this.workspaceHref(label);if(saveLocation&&window.location.hash!==href)window.history.pushState(null,'',href);this.epoch++;this.inventoryProductFilter.set(null);this.selected.set(label);this.closeMobile();this.closeNotifications(false);this.closeTimeline(false);if(this.searchOpen())this.globalSearch()?.close();this.editing.set(false);this.error.set('');this.conversionNotice.set('');this.recordQuery.set('');this.contactFilter.set({});this.records.set([]);this.page.set(0);this.total.set(0);this.loading.set(false);this.busy.set(false);if(this.isContact()&&!(label==='Leads'&&this.leadView()==='board'))this.load();if(focus)requestAnimationFrame(()=>document.getElementById('workspace-content')?.focus());}
  setLeadView(view:'list'|'board'){if(this.leadView()===view)return;this.epoch++;this.leadView.set(view);writePreference('lead-view',view);this.error.set('');this.contactFilter.set({});this.recordQuery.set('');this.page.set(0);if(view==='list')this.load();}

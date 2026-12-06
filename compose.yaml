@@ -4,6 +4,7 @@ services:
     environment:
       CRM_ADMIN_PASSWORD: ${CRM_ADMIN_PASSWORD:?Set CRM_ADMIN_PASSWORD in .env}
       CRM_JWT_SECRET: ${CRM_JWT_SECRET:?Set CRM_JWT_SECRET in .env}
+      CRM_MFA_KEY: ${CRM_MFA_KEY:-}
     volumes:
       - crm_data:/app/data
   frontend:

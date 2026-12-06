@@ -1,0 +1,54 @@
+"""Seed and verify real CRM workflows in the disposable PostgreSQL cluster."""
+import http.client
+import json
+import os
+import sys
+from decimal import Decimal
+
+
+def run(mode, port):
+    token = None
+
+    def request(path, payload=None, status=200):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        try:
+            conn.request("POST" if payload is not None else "GET", "/api" + path,
+                         body=json.dumps(payload) if payload is not None else None, headers=headers)
+            response = conn.getresponse()
+            body = response.read()
+            if response.status != status:
+                raise RuntimeError(f"{path}: expected HTTP {status}, got {response.status}")
+            return json.loads(body)
+        finally:
+            conn.close()
+
+    token = request("/auth/login", {"username": "admin", "password": os.environ["CRM_ADMIN_PASSWORD"]})["token"]
+    if mode == "seed":
+        assert request("/orders")["totalElements"] == 0, "Expected a fresh rehearsal database"
+        buyer = request("/customers", {"name": "Synthetic Restore Buyer"}, 201)["id"]
+        product = request("/products", {"name": "Synthetic Restore Item", "sku": "RESTORE-1",
+                          "unitPrice": 100, "unitCost": 50, "taxRate": 0, "active": True, "reorderLevel": 1}, 201)["id"]
+        request("/inventory/movements", {"productId": product, "warehouse": "MAIN", "direction": "IN",
+                 "quantity": 3, "reference": "RESTORE-STOCK"}, 201)
+        sale = request("/sales", {"customerId": buyer, "productId": product, "warehouse": "MAIN",
+                       "quantity": 1, "reference": "RESTORE-SALE"}, 201)["id"]
+        request("/invoices", {"saleId": sale}, 201)
+        request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
+                "method": "BANK_TRANSFER"}, 201)
+    else:
+        report = request("/reports/invoices")
+        rows = report["rows"]
+        assert len(rows) == 1, "Expected one restored invoice"
+        # The invoice report schema places the paid and outstanding amounts after credits.
+        assert Decimal(str(rows[0][8])) == 40 and Decimal(str(rows[0][9])) == 60, "Restored invoice amounts differ"
+        assert request("/products/lookup?code=RESTORE-1"), "Expected the restored product"
+        print("Restored PostgreSQL app passed login, invoice reporting, and catalog lookup.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("seed", "verify") or os.environ.get("CRM_SMOKE_DISPOSABLE") != "1":
+        raise SystemExit("Run only through the local synthetic restore runner.")
+    run(sys.argv[1], int(sys.argv[2]))

@@ -65,6 +65,29 @@ jobs:
       - name: Migrate PostgreSQL and validate the application schema
         working-directory: backend
         run: mvn --batch-mode --no-transfer-progress -Dtest=PostgresSchemaIntegrationTest test
+  postgres-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Get PostgreSQL server and backup tools
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/initdb ]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          printf '%s\n' /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+      - name: Package CRM-New
+        working-directory: backend
+        run: mvn --batch-mode --no-transfer-progress -DskipTests package
+      - name: Restore synthetic data and restart the application
+        run: bash ops/postgres-restore-smoke.sh backend/target/crm-new-0.1.0-SNAPSHOT.jar
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,3 +111,39 @@ jobs:
           name: frontend-dist
           path: frontend/dist/
           if-no-files-found: error
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: crm-ci-smoke
+      CRM_SMOKE_DISPOSABLE: '1'
+      CRM_SMOKE_ORIGIN: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser runner
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Launch an isolated CRM workspace
+        run: |
+          password=$(openssl rand -hex 20)
+          jwt=$(openssl rand -hex 32)
+          key=$(openssl rand -base64 32)
+          printf '::add-mask::%s\n' "$password" "$jwt" "$key"
+          printf 'CRM_ADMIN_PASSWORD=%s\nCRM_JWT_SECRET=%s\nCRM_MFA_KEY=%s\n' "$password" "$jwt" "$key" >> "$GITHUB_ENV"
+          CRM_ADMIN_PASSWORD="$password" CRM_JWT_SECRET="$jwt" CRM_MFA_KEY="$key" docker compose up -d --build
+          for i in $(seq 1 75); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$CRM_SMOKE_ORIGIN/api/auth/authenticator")" = "401" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "Disposable CRM stack did not become ready."
+          exit 1
+      - name: Exercise browser workflows
+        run: python ops/browser-smoke.py
+      - name: Stop and remove synthetic workspace
+        if: always()
+        run: |
+          CRM_ADMIN_PASSWORD="${CRM_ADMIN_PASSWORD:-unused-down-only}" CRM_JWT_SECRET="${CRM_JWT_SECRET:-unused-down-only}" docker compose down --volumes --remove-orphans

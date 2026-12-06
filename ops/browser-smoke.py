@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Exercise a disposable, loopback-only CRM-New stack. Never run against business data."""
+import base64
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import secrets
+import struct
+import time
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+class Fixture:
+    def __init__(self, origin):
+        self.origin = origin
+        address = urlsplit(origin)
+        self.port = address.port
+        self.bearer = None
+
+    def request(self, path, payload=None, method=None, expected=200):
+        # http.client deliberately does not follow redirects or use a proxy.
+        with Connection(self.port) as request:
+            headers = {"Content-Type": "application/json"}
+            if self.bearer:
+                headers["Authorization"] = "Bearer " + self.bearer
+            request.request(method or ("POST" if payload is not None else "GET"), "/api" + path,
+                            body=json.dumps(payload) if payload is not None else None, headers=headers)
+            response = request.getresponse()
+            data = response.read()
+            if response.status != expected:
+                raise AssertionError(f"{path} returned {response.status}; expected {expected}")
+            return json.loads(data) if data and expected < 400 else None
+
+    def login(self, username, password):
+        self.bearer = self.request("/auth/login", {"username": username, "password": password})["token"]
+        return self.bearer
+
+
+class Connection(http.client.HTTPConnection):
+    def __init__(self, port):
+        super().__init__("127.0.0.1", port, timeout=12)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def sign_in(page, origin, username, password, code=None):
+    page.goto(origin + "/")
+    page.get_by_label("Username", exact=True).fill(username)
+    page.get_by_label("Password", exact=True).fill(password)
+    if code is not None:
+        page.get_by_text("Use an authenticator code", exact=True).click()
+        page.get_by_label("Authenticator code", exact=True).fill(code)
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    expect(page.get_by_role("button", name="Sign out", exact=True)).to_be_visible()
+
+
+def factor(key, step):
+    digest = hmac.new(base64.b32decode(key), struct.pack(">Q", step), hashlib.sha1).digest()
+    pos = digest[-1] & 15
+    return f"{(int.from_bytes(digest[pos:pos+4], 'big') & 0x7fffffff) % 1_000_000:06d}"
+
+
+def main():
+    origin = os.environ.get("CRM_SMOKE_ORIGIN", "http://127.0.0.1:8080")
+    if os.environ.get("CRM_SMOKE_DISPOSABLE") != "1" or not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{2,5}", origin):
+        raise SystemExit("Use only an isolated disposable stack on an explicit IPv4 loopback port.")
+    password = os.environ["CRM_ADMIN_PASSWORD"]
+    manager_password = secrets.token_urlsafe(24)
+    sales_password = secrets.token_urlsafe(24)
+    nonce = secrets.token_hex(5)
+    manager = "ci.manager." + nonce
+    sales = "ci.sales." + nonce
+    api = Fixture(origin)
+    admin = api.login("admin", password)
+    assert api.request("/orders", expected=200)["totalElements"] == 0, "Expected a fresh disposable database."
+    api.request("/admin/accounts", {"username": manager, "password": manager_password, "role": "MANAGER"}, expected=201)
+    api.request("/admin/accounts", {"username": sales, "password": sales_password, "role": "SALES_EXECUTIVE"}, expected=201)
+    cust = api.request("/customers", {"name": "Synthetic CRM smoke buyer"}, expected=201)["id"]
+    product = api.request("/products", {"name": "Synthetic fixture", "sku": "SMOKE-001", "unitPrice": 100,
+        "unitCost": 40, "active": True, "taxRate": 18, "reorderLevel": 1}, expected=201)["id"]
+    cfg = api.request("/orders/approval-policy")
+    api.request("/orders/approval-policy", {"version": cfg["version"], "escalationThreshold": 118,
+        "separateDuties": True, "multiStage": True}, method="PUT")
+    api.login(sales, sales_password)
+    quote = api.request("/orders", {"customerId": cust, "warehouse": "MAIN",
+        "lines": [{"productId": product, "quantity": 1}]}, expected=201)["order"]
+    ref = "View " + quote["reference"]
+    api.bearer = admin
+
+    with sync_playwright() as p:
+        opts = {"headless": True}
+        if os.environ.get("CRM_SMOKE_CHROMIUM"):
+            opts["executable_path"] = os.environ["CRM_SMOKE_CHROMIUM"]
+        browser = p.chromium.launch(**opts)
+        errors = []
+        def open_page(width, height, **rest):
+            page = browser.new_page(viewport={"width": width, "height": height}, **rest)
+            page.on("pageerror", lambda _: errors.append("Unhandled browser error"))
+            page.set_default_timeout(15000)
+            return page
+
+        salesperson = open_page(390, 850, is_mobile=True, has_touch=True)
+        sign_in(salesperson, origin, sales, sales_password)
+        menu = salesperson.get_by_role("button", name="Open sidebar", exact=True)
+        menu.focus()
+        menu.press("Enter")
+        expect(salesperson.locator("#sidebar-links .nav-search input")).to_be_focused()
+        salesperson.keyboard.press("Escape")
+        expect(menu).to_have_attribute("aria-expanded", "false")
+        expect(menu).to_be_focused()
+        menu.press("Enter")
+        expect(salesperson.get_by_role("link", name="Bank Reconciliation", exact=True)).to_have_count(0)
+        salesperson.get_by_role("link", name="Order Pipeline", exact=True).click()
+        quote_trigger = salesperson.get_by_role("button", name=ref, exact=True)
+        quote_trigger.press("Enter")
+        dialog = salesperson.get_by_role("dialog", name=quote["reference"], exact=True)
+        expect(dialog).to_be_visible()
+        expect(salesperson.get_by_role("button", name="Record initial approval", exact=True)).to_have_count(0)
+        expect(dialog.locator(":focus")).to_have_count(1)
+        for key in ("Shift+Tab", "Tab", "Tab"):
+            salesperson.keyboard.press(key)
+            expect(dialog.locator(":focus")).to_have_count(1)
+        salesperson.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(quote_trigger).to_be_focused()
+
+        first = open_page(1280, 900)
+        sign_in(first, origin, manager, manager_password)
+        first.get_by_role("link", name="Skip to main content", exact=True).press("Enter")
+        expect(first.locator("#workspace-content")).to_be_focused()
+        first.get_by_role("link", name="Order Pipeline", exact=True).click()
+        first.get_by_role("button", name=ref, exact=True).click()
+        first.get_by_role("button", name="Record initial approval", exact=True).click()
+        first.get_by_role("button", name="Confirm", exact=True).click()
+        expect(first.get_by_role("button", name="Record initial approval", exact=True)).to_have_count(0)
+
+        last = open_page(1280, 900)
+        sign_in(last, origin, "admin", password)
+        last.get_by_role("link", name="Order Pipeline", exact=True).click()
+        last.get_by_role("button", name=ref, exact=True).click()
+        last.get_by_role("button", name="Give final approval", exact=True).click()
+        last.get_by_role("button", name="Confirm", exact=True).click()
+        expect(last.get_by_role("button", name="Place order", exact=True)).to_be_visible()
+        root = "/orders/" + str(quote["id"])
+        review = api.request(root + "/approval-review")["evidence"]
+        assert review["approvedBy"] == "admin" and review["initialReview"]["reviewedBy"] == manager
+        last.get_by_role("button", name="Close", exact=True).click()
+        last.get_by_role("link", name="Business Intelligence", exact=True).click()
+        expect(last.get_by_role("heading", name="Recorded cash movement", exact=True)).to_be_visible()
+
+        first.get_by_role("button", name="Close", exact=True).click()
+        first.get_by_role("link", name="Account security", exact=True).click()
+        first.get_by_label("Current password", exact=True).fill(manager_password)
+        first.get_by_role("button", name="Get setup key", exact=True).click()
+        key = first.get_by_label("Authenticator setup key").inner_text().strip()
+        first.get_by_label("Current password", exact=True).fill(manager_password)
+        first.get_by_label("Authenticator code", exact=True).fill(factor(key, int(time.time()) // 30 - 1))
+        first.get_by_role("button", name="Enable authenticator", exact=True).click()
+        expect(first.get_by_role("heading", name="Welcome back", exact=True)).to_be_visible()
+        sign_in(first, origin, manager, manager_password, factor(key, int(time.time()) // 30))
+        first.get_by_role("link", name="Account security", exact=True).click()
+        expect(first.get_by_text("Authenticator is enabled.", exact=True)).to_be_visible()
+        first.get_by_role("button", name="Switch to dark mode", exact=True).click()
+        expect(first.locator(".shell")).to_have_class(re.compile(r"\bdark\b"))
+        first.reload()
+        expect(first.get_by_role("heading", name="Account security", exact=True)).to_be_visible()
+        expect(first.get_by_text("Authenticator is enabled.", exact=True)).to_be_visible()
+        expect(first.locator(".shell")).to_have_class(re.compile(r"\bdark\b"))
+        assert not errors, errors
+        browser.close()
+    print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quote reviews, analytics, MFA, and workspace reload.")
+
+
+if __name__ == "__main__":
+    main()
