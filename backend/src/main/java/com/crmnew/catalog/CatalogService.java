@@ -1,5 +1,6 @@
 package com.crmnew.catalog;
 import jakarta.validation.constraints.*;
+import com.crmnew.shared.LiteralSearch;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
@@ -14,6 +15,7 @@ public class CatalogService {
  public record StockInput(@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity,@NotNull Direction direction,@NotBlank @Size(max=180) String reference){}
  public record TransferInput(@NotNull Long productId,@NotBlank @Size(max=80) String fromWarehouse,@NotBlank @Size(max=80) String toWarehouse,@Min(1) @Max(1000000000) long quantity,@NotBlank @Size(max=180) String reference){}
  public enum Direction {IN,OUT}
+ public enum StockFilter {ALL,IN_STOCK,LOW_STOCK,OUT_OF_STOCK,INACTIVE}
  public record ProductView(Long id,Long version,String sku,String name,String barcode,String category,String brand,String imageUrl,BigDecimal unitPrice,BigDecimal unitCost,BigDecimal taxRate,long reorderLevel,boolean active,long stockQuantity,String stockStatus,Product.TrackingMode trackingMode){}
  public record PriceChange(long id,long productVersion,BigDecimal previousPrice,BigDecimal newPrice,
    BigDecimal previousCost,BigDecimal newCost,BigDecimal previousTax,BigDecimal newTax,Instant recordedAt,String recordedBy){}
@@ -30,11 +32,20 @@ public class CatalogService {
   return org.hibernate.Hibernate.unproxy(locked,Product.class);
  }
  private ProductView view(Product p){return view(p,movements.total(p.id));}
- private ProductView view(Product p,long stock){return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK",p.trackingMode);}
- @Transactional(readOnly=true) public Page<ProductView> list(int page,int size){Page<Product> rows=products.findAll(page(page,size));if(rows.isEmpty())return rows.map(p->view(p,0));
- Map<Long,Long> balances=new HashMap<>();
- movements.totals(rows.getContent().stream().map(p->p.id).toList()).forEach(t->balances.put(t.getProductId(),t.getQuantity()));
- return rows.map(p->view(p,balances.getOrDefault(p.id,0L)));}
+ private ProductView view(Product p,long stock){return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock<=0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK",p.trackingMode);}
+ @Transactional(readOnly=true)
+ public Page<ProductView> list(int page,int size,String query,String category,String brand,StockFilter state){
+  if(page>100_000||query.length()>180||category.length()>255||brand.length()>255)
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Catalog search is too long or page is out of range.");
+  var pageable=page(page,size);
+  String pattern=LiteralSearch.contains(query), categoryName=LiteralSearch.normalized(category), brandName=LiteralSearch.normalized(brand);
+  Page<Product> rows=pattern.isEmpty()&&categoryName.isEmpty()&&brandName.isEmpty()&&state==StockFilter.ALL
+     ? products.findAll(pageable) : products.filter(pattern,categoryName,brandName,state.name(),pageable);
+  if(rows.isEmpty())return rows.map(p->view(p,0));
+  Map<Long,Long> balances=new HashMap<>();
+  movements.totals(rows.getContent().stream().map(p->p.id).toList()).forEach(t->balances.put(t.getProductId(),t.getQuantity()));
+  return rows.map(p->view(p,balances.getOrDefault(p.id,0L)));
+ }
  @Transactional(readOnly=true) public ProductView detail(long id){return view(get(id));}
  @Transactional public ProductView create(ProductInput input){Product p=new Product();apply(p,input);return view(products.saveAndFlush(p));}
  @Transactional public ProductView update(long id,ProductInput input,String actor){

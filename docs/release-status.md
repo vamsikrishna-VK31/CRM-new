@@ -59,6 +59,8 @@ current deployment scope. The optional historic sandbox and reconciliation code 
 
 ## Remaining work and external boundaries
 
+See [scope and release checklist](scope-verification.md) for the feature map and remaining sign-off.
+
 See the [cash-only CRM verification checklist](cash-crm-checklist.md) for workflow coverage and local rollout boundaries.
 
 See the [combined release acceptance checklist](next-release-acceptance.md) for exactly what is

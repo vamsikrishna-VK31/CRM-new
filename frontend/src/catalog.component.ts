@@ -10,13 +10,34 @@ type Product={id?:number;version?:number;sku:string;name:string;barcode:string;c
 type Movement={id:number;productId:number;warehouse:string;quantity:number;reference:string;recordedAt:string;recordedBy:string};
 type PriceChange={id:number;productVersion:number;previousPrice:number;newPrice:number;previousCost:number;newCost:number;previousTax:number;newTax:number;recordedAt:string;recordedBy:string};
 type Page<T>={content:T[];totalElements:number};
-@Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule,A11yModule,CurrencyPipe,DatePipe,DecimalPipe],template:`
+type StockFilter='ALL'|'IN_STOCK'|'LOW_STOCK'|'OUT_OF_STOCK'|'INACTIVE';
+type CatalogFilter={q:string;category:string;brand:string;stock:StockFilter};
+const DEFAULT_FILTER:CatalogFilter={q:'',category:'',brand:'',stock:'ALL'};
+@Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule,A11yModule,CurrencyPipe,DatePipe,DecimalPipe],styles:[`
+.catalog-search{display:flex;flex-wrap:wrap;align-items:end;gap:.65rem;margin-bottom:.8rem}
+.catalog-search label{display:grid;gap:.25rem;min-width:0;flex:1 1 9rem;font-size:.78rem}
+.catalog-search label:first-child{flex-basis:14rem}
+.catalog-search input,.catalog-search select{width:100%;min-height:40px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:.45rem;padding:.35rem .55rem}
+`],template:`
 <article class="panel">
 <div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small>
 @if(inventory()&&productFilterId()!==null){<div class="catalog-applied-filter"><span>Product ID {{productFilterId()}}</span><button mat-button type="button" (click)="clearProductFilter.emit()">Show all movements</button></div>}</div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
+@if(!inventory()){
+<form class="catalog-search" (ngSubmit)="applyCatalogFilters()">
+ <label>Search products<input name="catalogSearch" type="search" maxlength="180" placeholder="Product name, SKU, or barcode" [(ngModel)]="catalogDraft.q"></label>
+ <label>Category filter<input name="catalogCategory" maxlength="255" placeholder="Exact category" [(ngModel)]="catalogDraft.category"></label>
+ <label>Brand filter<input name="catalogBrand" maxlength="255" placeholder="Exact brand" [(ngModel)]="catalogDraft.brand"></label>
+ <label>Stock status<select name="catalogStock" aria-label="Stock status" [(ngModel)]="catalogDraft.stock">
+  <option value="ALL">All products</option><option value="IN_STOCK">In stock</option><option value="LOW_STOCK">Low stock</option>
+  <option value="OUT_OF_STOCK">Out of stock</option><option value="INACTIVE">Inactive</option>
+ </select></label>
+ <button mat-button type="submit" [disabled]="loading()||busy()">Apply catalog filters</button>
+ @if(hasCatalogFilters()){<button mat-button type="button" [disabled]="loading()||busy()" (click)="clearCatalogFilters()">Clear catalog filters</button>}
+</form>
+}
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
-@if(loading()){<div class="empty" role="status">Loading records…</div>}@else if(total()===0){<div class="empty">No records available.</div>}@else{
-<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.unitPrice|currency:'INR'}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button><button mat-button type="button" [attr.aria-label]="'Price history for ' + p.name" (click)="openHistory(p)">Price history</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
+@if(loading()){<div class="empty" role="status">Loading records…</div>}@else if(total()===0){<div class="empty">{{!inventory()&&hasCatalogFilters()?'No products match these filters.':'No records available.'}}</div>}@else{
+<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Brand</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.brand||'—'}}</td><td>{{p.unitPrice|currency:'INR'}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button><button mat-button type="button" [attr.aria-label]="'Price history for ' + p.name" (click)="openHistory(p)">Price history</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
 <div class="pager"><button mat-button [disabled]="page()===0||loading()||busy()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()||busy()" (click)="move(1)">Next</button></div>
 </article>
 @if(historyProduct(); as selected){
@@ -66,6 +87,16 @@ export class CatalogComponent {
  historyCount=signal(0);historyLoading=signal(false);historyError=signal('');
  private historyRequest?:Subscription;
  draft=this.blank();stock=this.blankStock();
+ catalogDraft:CatalogFilter={...DEFAULT_FILTER};
+ private readonly catalogFilter=signal<CatalogFilter>({...DEFAULT_FILTER});
+ hasCatalogFilters(){const f=this.catalogFilter();return Boolean(f.q||f.category||f.brand||f.stock!=='ALL')}
+ applyCatalogFilters(){
+  const {q,category,brand,stock}=this.catalogDraft;
+  this.catalogFilter.set({q:q.trim(),category:category.trim(),brand:brand.trim(),stock});
+  this.page.set(0);this.load();
+ }
+ clearCatalogFilters(){this.catalogDraft={...DEFAULT_FILTER};this.applyCatalogFilters()}
+
  private blank():Product{return {sku:'',name:'',barcode:'',category:'',brand:'',imageUrl:'',unitPrice:0,unitCost:0,taxRate:0,reorderLevel:0,active:true}}
  private blankStock(){return {productId:0,quantity:1,warehouse:'',fromWarehouse:'',toWarehouse:'',direction:'IN',reference:''}}
  private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token()})}
@@ -75,6 +106,7 @@ export class CatalogComponent {
   const inventory=this.inventory(),productId=this.productFilterId();
   const params:Record<string,string|number>={page:this.page(),size:25};
   if(inventory&&productId!==null)params['productId']=productId;
+  if(!inventory&&this.hasCatalogFilters())Object.assign(params,this.catalogFilter());
   this.listRequest=this.http.get<Page<Product|Movement>>('/api/'+(inventory?'inventory':'products'),{headers:this.headers(),params})
    .pipe(takeUntilDestroyed(this.destroy)).subscribe({
     next:r=>{if(inventory)this.movements.set(r.content as Movement[]);else this.products.set(r.content as Product[]);this.total.set(r.totalElements);this.loading.set(false)},

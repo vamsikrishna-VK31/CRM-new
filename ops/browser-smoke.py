@@ -87,7 +87,7 @@ def main():
     api.request("/admin/accounts", {"username": sales, "password": sales_password, "role": "SALES_EXECUTIVE"}, expected=201)
     cust = api.request("/customers", {"name": "Synthetic CRM smoke buyer"}, expected=201)["id"]
     product = api.request("/products", {"name": "Synthetic fixture", "sku": "SMOKE-001", "unitPrice": 100,
-        "unitCost": 40, "active": True, "taxRate": 18, "reorderLevel": 1}, expected=201)["id"]
+        "unitCost": 40, "active": True, "taxRate": 18, "reorderLevel": 1, "category": "Fixtures", "brand": "Smoke"}, expected=201)["id"]
     cfg = api.request("/orders/approval-policy")
     api.request("/orders/approval-policy", {"version": cfg["version"], "escalationThreshold": 118,
         "separateDuties": True, "multiStage": True}, method="PUT")
@@ -247,8 +247,19 @@ def main():
         catalog = api.request("/products/" + str(product))
         api.request("/products/" + str(product), {"sku": catalog["sku"], "name": catalog["name"],
             "unitPrice": 125, "unitCost": 45, "taxRate": 18, "reorderLevel": 1,
-            "active": True, "version": catalog["version"]}, method="PUT")
+            "active": True, "version": catalog["version"], "category": catalog["category"], "brand": catalog["brand"]}, method="PUT")
         last.get_by_role("link", name="Products", exact=True).click()
+        last.get_by_label("Search products", exact=True).fill("smoKE-00")
+        last.get_by_label("Category filter", exact=True).fill("fixtures")
+        last.get_by_label("Brand filter", exact=True).fill("smoke")
+        stock_filter = last.get_by_label("Stock status", exact=True)
+        stock_filter.select_option("OUT_OF_STOCK")
+        apply_catalog = last.get_by_role("button", name="Apply catalog filters", exact=True)
+        apply_catalog.click()
+        expect(last.get_by_text("No products match these filters.", exact=True)).to_be_visible()
+        stock_filter.select_option("LOW_STOCK")
+        apply_catalog.click()
+        expect(last.get_by_role("cell", name="LOW_STOCK", exact=True)).to_be_visible()
         last.get_by_role("button", name="Price history for Synthetic fixture", exact=True).click()
         history = last.get_by_role("dialog", name="Price history for Synthetic fixture", exact=True)
         expect(history.get_by_role("cell", name="admin", exact=True)).to_be_visible()

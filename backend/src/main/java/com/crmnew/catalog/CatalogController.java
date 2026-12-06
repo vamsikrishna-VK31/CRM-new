@@ -11,7 +11,13 @@ import org.springframework.web.bind.annotation.*;
 public class CatalogController {
  private final CatalogService service;
  public CatalogController(CatalogService service){this.service=service;}
- @GetMapping("/products") public Page<CatalogService.ProductView> products(@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){return service.list(page,size);}
+ @GetMapping("/products")
+ public Page<CatalogService.ProductView> products(@RequestParam(defaultValue="0") int page,
+    @RequestParam(defaultValue="25") int size,@RequestParam(defaultValue="") String q,
+    @RequestParam(defaultValue="") String category,@RequestParam(defaultValue="") String brand,
+    @RequestParam(defaultValue="ALL") CatalogService.StockFilter stock){
+  return service.list(page,size,q,category,brand,stock);
+ }
  @GetMapping("/products/{id}") public CatalogService.ProductView product(@PathVariable long id){return service.detail(id);}
  @PostMapping("/products") @ResponseStatus(HttpStatus.CREATED) public CatalogService.ProductView create(@Valid @RequestBody CatalogService.ProductInput i){return service.create(i);}
  @PutMapping("/products/{id}") public CatalogService.ProductView update(@PathVariable long id,@Valid @RequestBody CatalogService.ProductInput i,Principal p){return service.update(id,i,p.getName());}

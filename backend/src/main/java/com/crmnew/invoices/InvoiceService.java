@@ -7,6 +7,7 @@ import com.crmnew.contacts.ContactRepository;
 import org.springframework.beans.factory.annotation.Value;
 import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleRepository;
+import com.crmnew.shared.LiteralSearch;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -161,9 +162,8 @@ public class InvoiceService {
         if (page<0 || page>100_000 || size<1 || size>100 || query.length()>80)
             throw failure(HttpStatus.BAD_REQUEST,"Use a search of at most 80 characters and a page size from 1 to 100.");
         var pageable=PageRequest.of(page,size,Sort.by("id").descending());
-        String phrase=query.strip().toLowerCase(Locale.ROOT);
-        String pattern=phrase.isEmpty()?"":"%"+phrase.replace("!","!!").replace("%","!%").replace("_","!_")+"%";
-        var records=phrase.isEmpty()&&balance==BalanceFilter.ALL ? invoices.findAll(pageable)
+        String pattern=LiteralSearch.contains(query);
+        var records=pattern.isEmpty()&&balance==BalanceFilter.ALL ? invoices.findAll(pageable)
                 : invoices.filter(pattern,balance!=BalanceFilter.ALL,balance==BalanceFilter.OVERDUE,
                         LocalDate.now(BUSINESS_ZONE),pageable);
         return new InvoicePage(views(records.getContent()),records.getNumber(),records.getSize(),records.getTotalElements(),records.getTotalPages());

@@ -33,7 +33,8 @@ def run(mode, port):
         assert request("/orders")["totalElements"] == 0, "Expected a fresh rehearsal database"
         buyer = request("/customers", {"name": "Synthetic Restore Buyer"}, 201)["id"]
         product = request("/products", {"name": "Synthetic Restore Item", "sku": "RESTORE-1",
-                          "unitPrice": 100, "unitCost": 50, "taxRate": 0, "active": True, "reorderLevel": 1}, 201)["id"]
+                          "unitPrice": 100, "unitCost": 50, "taxRate": 0, "active": True, "reorderLevel": 1,
+                          "category": "Restock", "brand": "Synthetic"}, 201)["id"]
         request("/inventory/movements", {"productId": product, "warehouse": "MAIN", "direction": "IN",
                  "quantity": 3, "reference": "RESTORE-STOCK"}, 201)
         sale = request("/sales", {"customerId": buyer, "productId": product, "warehouse": "MAIN",
@@ -52,7 +53,8 @@ def run(mode, port):
         assert rule["revision"] == 1 and rule["advanceDays"] == 2
         catalog = request(f"/products/{product}")
         request(f"/products/{product}", {"sku":catalog["sku"], "name":catalog["name"], "unitPrice":120,
-            "unitCost":50, "taxRate":0, "reorderLevel":1, "active":True,"version":catalog["version"]}, method="PUT")
+            "unitCost":50, "taxRate":0, "reorderLevel":1, "active":True,"version":catalog["version"],
+            "category":catalog["category"], "brand":catalog["brand"]}, method="PUT")
         request("/admin/notification-sandbox", {"requestId": "8af527d3-dfe8-4278-956a-c5567d481fbd",
                 "channel": "SMS", "scenario": "SUPPRESS"})
         request("/admin/payment-sandbox", {"requestId": "68db5489-b395-4f15-a7a2-0c1b96b79161",
@@ -74,6 +76,10 @@ def run(mode, port):
         assert stored["lines"][0]["itemName"] == "Synthetic Restore Item"
         assert stored["lines"][0]["unitPrice"] == 100
         assert request("/products/lookup?code=RESTORE-1"), "Expected the restored product"
+        catalog_matches = request("/products?q=restore&category=RESTOCK&brand=synthetic&stock=IN_STOCK")
+        assert catalog_matches["totalElements"] == 1 and catalog_matches["content"][0]["stockQuantity"] == 2
+        assert request("/products?q=%25")["totalElements"] == 0
+        assert request("/products?stock=LOW_STOCK")["totalElements"] == 0
         catalog = request("/products")["content"][0]
         prices = request(f"/products/{catalog['id']}/price-history")["content"]
         assert len(prices) == 1 and prices[0]["previousPrice"] == 100 and prices[0]["newPrice"] == 120
