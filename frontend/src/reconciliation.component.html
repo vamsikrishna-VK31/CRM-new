@@ -1,0 +1,78 @@
+<article class="panel">
+  <div class="bank-import">
+    <h2>Import recorded bank credits</h2>
+    <p>Upload a UTF-8 CSV, up to 1,000 rows and 256 KiB. Use this exact header: <code>reference,credit_date,amount</code>.</p>
+    <p>Enter unquoted fields, dates as YYYY-MM-DD and positive INR amounts without commas. Include only statement credits, not debits or unrelated account details.</p>
+    <div class="bank-upload">
+      <label>CSV file <input #csvFile type="file" accept=".csv,text/csv" (change)="selectFile($event)" [disabled]="importing()"></label>
+      <button mat-flat-button type="button" [disabled]="!selected || importing()" (click)="importCsv(csvFile)">
+        {{importing() ? 'Importing…' : 'Import bank credits'}}
+      </button>
+    </div>
+  </div>
+</article>
+<article class="panel">
+  <div class="table-toolbar">
+    <div><h2>Credit reconciliation</h2><small>Manual links to existing payments. No bank connection or money movement.</small></div>
+    <button mat-button type="button" (click)="load()" [disabled]="loading()">Refresh</button>
+  </div>
+  @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
+  @if (message()) { <p class="alert" role="status">{{ message() }}</p> }
+  @if (loading()) { <p class="empty" role="status">Loading bank credits…</p> }
+  @else if (rows().length) {
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable bank credits">
+      <table><thead><tr>
+        <th scope="col">Bank reference</th><th scope="col">Credit date</th><th scope="col">Amount</th>
+        <th scope="col">Imported by</th><th scope="col">Match</th><th scope="col">Actions</th>
+      </tr></thead><tbody>
+        @for (credit of rows(); track credit.id) {
+          <tr>
+            <td><strong>{{ credit.reference }}</strong></td>
+            <td><time [attr.datetime]="credit.creditDate">{{ credit.creditDate }}</time></td>
+            <td>{{ credit.amount | currency:'INR' }}</td>
+            <td>{{ credit.importedBy }}<small class="secondary">{{ credit.importedAt }}</small></td>
+            <td>
+              @if (credit.status==='MATCHED') {
+                <strong>Payment #{{ credit.paymentId }}</strong><small class="secondary">{{ credit.matchedBy }} · {{ credit.matchedAt }}</small>
+              } @else { Unmatched }
+            </td>
+            <td>
+              @if (credit.status==='UNMATCHED') {
+                <button mat-button type="button" (click)="open(credit)" [attr.aria-label]="'Link payment for ' + credit.reference">Link payment</button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody></table>
+    </div>
+  } @else if (!error()) { <p class="empty">No bank credits imported.</p> }
+  @if (page()>0 || hasNext()) {
+    <div class="pager">
+      <button mat-button type="button" [disabled]="loading() || page()===0" (click)="move(-1)">Previous</button>
+      <span>Page {{page()+1}}</span><button mat-button type="button" [disabled]="loading() || !hasNext()" (click)="move(1)">Next</button>
+    </div>
+  }
+</article>
+@if (matching(); as credit) {
+  <div class="modal-backdrop">
+    <section class="panel modal" role="dialog" aria-modal="true" aria-labelledby="bank-match-title"
+        cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="bank-match-title">Match {{ credit.reference }}</h2>
+      <p>Choose the recorded non-cash payment for exactly {{ credit.amount | currency:'INR' }}. Confirm the reference against your statement before linking.</p>
+      <form #matchForm="ngForm" (ngSubmit)="match()">
+        @if (choices().length) {
+          <label>Recent payments of this amount <select name="selection" [value]="paymentId ?? ''" (change)="choosePayment($event)">
+            <option value="">Choose payment</option>
+            @for (payment of choices();track payment.id) { <option [value]="payment.id">{{ payment.reference }} · {{ payment.method }} · #{{ payment.id }}</option> }
+          </select></label>
+        }
+        <label>Recorded payment ID <input cdkFocusInitial name="paymentId" type="number" min="1" step="1" required [(ngModel)]="paymentId"></label>
+        @if (matchError()) { <p class="error alert" role="alert">{{ matchError() }}</p> }
+        <div class="form-actions">
+          <button mat-button type="button" (click)="close()" [disabled]="saving()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="saving() || matchForm.invalid">{{ saving() ? 'Linking…' : 'Confirm link' }}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}

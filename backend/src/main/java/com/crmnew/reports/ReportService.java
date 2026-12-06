@@ -42,6 +42,10 @@ public class ReportService {
             group by p.id,p.sku,p.name order by sum(f.revenue-f.cost) desc,p.id asc
             """,
             "instant","SKU|Product|Net units:number|Net sales:currency|Net COGS:currency|Gross profit:currency|Gross margin:percent"),
+        INVOICES("Invoice balances","Issued in the selected IST dates. Amounts and overdue flags use current linked sale balances, not balances as of the end date. Issued timestamp in exports is UTC.",
+            "select i.number,i.issuedAt,i.dueDate,i.customerId,i.subtotal,i.tax,i.total,s.credited,s.paid,i.total-s.paid-s.credited "
+            +"from Invoice i join Sale s on s.id=i.saleId where i.issuedAt>=:start and i.issuedAt<:end order by i.issuedAt desc,i.id desc",
+            "instant","Invoice|Issued at:instant|Due date:date|Customer ID:number|Original subtotal:currency|Original tax:currency|Original total:currency|Credits:currency|Paid:currency|Outstanding:currency|Overdue"),
         CUSTOMERS("Customer directory","Current customer directory. Contact details and notes are excluded.",
             "select c.id,c.name,c.company,c.segment,c.rating from Contact c where c.kind=:contactKind order by c.name asc,c.id asc",
             "", "ID:number|Name|Company|Segment|Rating:number"),
@@ -114,6 +118,12 @@ public class ReportService {
         List<Object> row=new ArrayList<>(Arrays.asList(arr));
         for(int i=0;i<row.size();i++) if(row.get(i) instanceof Enum<?> c) row.set(i,c.name());
         if(def==Definition.INVENTORY) row.add(((BigDecimal)arr[4]).multiply(BigDecimal.valueOf(((Number)arr[3]).longValue())));
+        if(def==Definition.INVOICES) {
+            BigDecimal credits=(BigDecimal)arr[7],paid=(BigDecimal)arr[8],remaining=(BigDecimal)arr[9];
+            if(remaining.signum()<0 || credits.signum()<0 || paid.signum()<0)
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"The linked sale ledger does not match its invoice");
+            row.add(remaining.signum()>0&&((LocalDate)arr[2]).isBefore(LocalDate.now(BUSINESS_ZONE)));
+        }
         if(def==Definition.PROFIT) {
             BigDecimal revenue=(BigDecimal)arr[3],profit=(BigDecimal)arr[5];
             row.add(revenue.signum()<=0?null:profit.multiply(BigDecimal.valueOf(100)).divide(revenue,2,java.math.RoundingMode.HALF_UP));

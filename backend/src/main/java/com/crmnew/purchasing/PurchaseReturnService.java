@@ -27,11 +27,13 @@ public class PurchaseReturnService {
     private final PurchaseOrderRepository orders;
     private final PurchaseReturnRepository returns;
     private final CatalogService catalog;
+    private final PurchaseReceiptService receipts;
 
-    PurchaseReturnService(PurchaseOrderRepository orders, PurchaseReturnRepository returns, CatalogService catalog) {
+    PurchaseReturnService(PurchaseOrderRepository orders, PurchaseReturnRepository returns, CatalogService catalog, PurchaseReceiptService receipts) {
         this.orders = orders;
         this.returns = returns;
         this.catalog = catalog;
+        this.receipts = receipts;
     }
 
     public Page<ReturnView> list(long orderId, int page, int size) {
@@ -45,7 +47,7 @@ public class PurchaseReturnService {
     public ReturnView post(long orderId, ReturnInput input, String actor) {
         PurchaseOrder order = orders.lockById(orderId)
             .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Purchase order not found"));
-        if (order.status != PurchaseOrder.Status.RECEIVED) {
+        if (order.status != PurchaseOrder.Status.RECEIVED && order.status != PurchaseOrder.Status.PARTIAL) {
             throw error(HttpStatus.CONFLICT, "Only received purchases can be returned");
         }
         String reference = input.reference().trim().toUpperCase(Locale.ROOT);
@@ -72,6 +74,7 @@ public class PurchaseReturnService {
         Map<Long, PurchaseLine> original = new HashMap<>();
         order.lines.forEach(line -> original.put(line.productId, line));
         Map<Long, Long> returned = quantities(orderId);
+        Map<Long, Long> received = receipts.receivedQuantities(order);
         PurchaseReturn record = new PurchaseReturn();
         record.order = order;
         record.reference = reference;
@@ -84,7 +87,7 @@ public class PurchaseReturnService {
             long quantity = entry.getValue();
             if (line == null) throw error(HttpStatus.BAD_REQUEST, "A selected product is not on this purchase order");
             if (quantity < 1) throw error(HttpStatus.BAD_REQUEST, "Return quantities must be positive");
-            if (quantity > line.quantity - returned.getOrDefault(line.productId, 0L)) {
+            if (quantity > received.getOrDefault(line.productId,0L) - returned.getOrDefault(line.productId, 0L)) {
                 throw error(HttpStatus.CONFLICT, "Return quantity exceeds received units remaining for " + line.sku);
             }
             PurchaseReturnLine row = new PurchaseReturnLine();

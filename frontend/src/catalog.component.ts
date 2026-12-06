@@ -1,14 +1,17 @@
 import {A11yModule} from '@angular/cdk/a11y';
-import {Component, inject, input, signal, OnInit} from '@angular/core';
+import {Component, inject, input, signal, effect, untracked, output, DestroyRef} from '@angular/core';
 import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
+import {Subscription} from 'rxjs';
 type Product={id?:number;version?:number;sku:string;name:string;barcode:string;category:string;brand:string;imageUrl:string;unitPrice:number;unitCost:number;taxRate:number;reorderLevel:number;active:boolean;stockQuantity?:number;stockStatus?:string};
 type Movement={id:number;productId:number;warehouse:string;quantity:number;reference:string;recordedAt:string;recordedBy:string};
 type Page<T>={content:T[];totalElements:number};
 @Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule,A11yModule],template:`
 <article class="panel">
-<div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small></div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
+<div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small>
+@if(inventory()&&productFilterId()!==null){<div class="catalog-applied-filter"><span>Product ID {{productFilterId()}}</span><button mat-button type="button" (click)="clearProductFilter.emit()">Show all movements</button></div>}</div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
 @if(loading()){<div class="empty" role="status">Loading records…</div>}@else if(total()===0){<div class="empty">No records available.</div>}@else{
 <div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.unitPrice}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
@@ -24,16 +27,26 @@ type Page<T>={content:T[];totalElements:number};
 <label>Reference<input name="reference" required maxlength="180" [(ngModel)]="stock.reference"></label>
 }</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" (click)="close()" [disabled]="busy()">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Save'}}</button></div></form></section></div>}
 `})
-export class CatalogComponent implements OnInit {
- token=input.required<string>();inventory=input(false);editable=input(true);
- private http=inject(HttpClient);
+export class CatalogComponent {
+ token=input.required<string>();inventory=input(false);editable=input(true);productFilterId=input<number|null>(null);clearProductFilter=output<void>();
+ private http=inject(HttpClient);private destroy=inject(DestroyRef);private listRequest?:Subscription;
  products=signal<Product[]>([]);movements=signal<Movement[]>([]);page=signal(0);total=signal(0);loading=signal(false);busy=signal(false);error=signal('');mode=signal<''|'product'|'movement'|'transfer'>('');
  draft=this.blank();stock=this.blankStock();
  private blank():Product{return {sku:'',name:'',barcode:'',category:'',brand:'',imageUrl:'',unitPrice:0,unitCost:0,taxRate:0,reorderLevel:0,active:true}}
  private blankStock(){return {productId:0,quantity:1,warehouse:'',fromWarehouse:'',toWarehouse:'',direction:'IN',reference:''}}
  private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token()})}
- ngOnInit(){this.load()}
- load(){this.loading.set(true);this.error.set('');const url='/api/'+(this.inventory()?'inventory':'products')+'?page='+this.page()+'&size=25';this.http.get<Page<Product|Movement>>(url,{headers:this.headers()}).subscribe({next:r=>{if(this.inventory())this.movements.set(r.content as Movement[]);else this.products.set(r.content as Product[]);this.total.set(r.totalElements);this.loading.set(false)},error:()=>{this.loading.set(false);this.error.set('Unable to load records.')}})}
+ constructor(){effect(()=>{this.productFilterId();this.inventory();untracked(()=>{this.page.set(0);this.load();});});}
+ load(){
+  this.listRequest?.unsubscribe();this.loading.set(true);this.error.set('');
+  const inventory=this.inventory(),productId=this.productFilterId();
+  const params:Record<string,string|number>={page:this.page(),size:25};
+  if(inventory&&productId!==null)params['productId']=productId;
+  this.listRequest=this.http.get<Page<Product|Movement>>('/api/'+(inventory?'inventory':'products'),{headers:this.headers(),params})
+   .pipe(takeUntilDestroyed(this.destroy)).subscribe({
+    next:r=>{if(inventory)this.movements.set(r.content as Movement[]);else this.products.set(r.content as Product[]);this.total.set(r.totalElements);this.loading.set(false)},
+    error:()=>{this.loading.set(false);this.error.set('Unable to load records.')}
+   });
+ }
  move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
  openProduct(p?:Product){this.draft=p?{...p}:this.blank();this.error.set('');this.mode.set('product')}
  openMovement(transfer:boolean){this.stock=this.blankStock();this.error.set('');this.mode.set(transfer?'transfer':'movement')}

@@ -76,6 +76,53 @@ class StaffIntegrationTest {
             mvc.perform(get("/api/reports/"+name+"/export").header("Authorization",accountant)).andExpect(status().isForbidden());
         }
     }
+    @Test void recordsCurrentAssignmentsAndOutcomesWithoutAllowingDuplicateOwners() throws Exception {
+        String admin=login();
+        long first=employee(admin,"EMP-ASGN-1",true), other=employee(admin,"EMP-ASGN-2",true), inactive=employee(admin,"EMP-ASGN-3",false);
+        long lead=body(mvc.perform(json(post("/api/leads"),Map.of("name","North Lead","stage","WON")).header("Authorization",admin))
+            .andExpect(status().isCreated()).andReturn()).get("id").asLong();
+        long customer=body(mvc.perform(json(post("/api/customers"),Map.of("name","Assignment Customer")).header("Authorization",admin))
+            .andExpect(status().isCreated()).andReturn()).get("id").asLong();
+        long product=body(mvc.perform(json(post("/api/products"),Map.of("name","Assignment Item","sku","ASSIGN-ITEM","unitPrice",10,"unitCost",5,"active",true,"taxRate",0,"reorderLevel",0))
+            .header("Authorization",admin)).andExpect(status().isCreated()).andReturn()).get("id").asLong();
+        long order=body(mvc.perform(json(post("/api/orders"),Map.of("customerId",customer,"warehouse","Main","lines",List.of(Map.of("productId",product,"quantity",1))))
+            .header("Authorization",admin)).andExpect(status().isCreated()).andReturn()).get("order").get("id").asLong();
+        String url="/api/employees/"+first+"/assignments", otherUrl="/api/employees/"+other+"/assignments";
+        var input=Map.of("kind","LEAD","recordId",lead);
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(json(post("/api/employees/"+inactive+"/assignments"),input).header("Authorization",admin)).andExpect(status().isConflict());
+        var saved=body(mvc.perform(json(post(url),input).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.label").value("North Lead"))
+            .andExpect(jsonPath("$.assignedBy").value("admin")).andReturn());
+        long assignmentId=saved.get("id").asLong(), version=saved.get("version").asLong();
+        mvc.perform(json(post(url),input).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(assignmentId));
+        mvc.perform(json(post(otherUrl),input).header("Authorization",admin)).andExpect(status().isConflict());
+        mvc.perform(json(post(url),Map.of("kind","LEAD","recordId",customer)).header("Authorization",admin)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url),Map.of("kind","ORDER","recordId",order)).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("QUOTATION"));
+        mvc.perform(get(url+"?size=1").header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.rows.length()").value(1)).andExpect(jsonPath("$.hasNext").value(true))
+            .andExpect(jsonPath("$.activeLeads").value(1)).andExpect(jsonPath("$.wonLeads").value(1))
+            .andExpect(jsonPath("$.activeOrders").value(1)).andExpect(jsonPath("$.deliveredOrders").value(0));
+        String release="/"+assignmentId+"/release";
+        mvc.perform(json(post(otherUrl+release),Map.of("version",version)).header("Authorization",admin)).andExpect(status().isNotFound());
+        mvc.perform(json(post(url+release),Map.of("version",version+1)).header("Authorization",admin)).andExpect(status().isConflict());
+        mvc.perform(json(post(url+release),Map.of("version",version)).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false)).andExpect(jsonPath("$.releasedAt").isNotEmpty());
+        mvc.perform(get(url).header("Authorization",admin)).andExpect(status().isOk()).andExpect(jsonPath("$.wonLeads").value(0));
+        mvc.perform(delete("/api/leads/"+lead).header("Authorization",admin)).andExpect(status().isConflict());
+        mvc.perform(json(post(otherUrl),input).header("Authorization",admin)).andExpect(status().isOk());
+        mvc.perform(get(otherUrl).header("Authorization",admin)).andExpect(status().isOk()).andExpect(jsonPath("$.wonLeads").value(1));
+
+        mvc.perform(json(post("/api/admin/accounts"),Map.of("username","staff-view-sale","password","AssignmentRolePassword","role","SALES_EXECUTIVE"))
+            .header("Authorization",admin)).andExpect(status().isCreated());
+        mvc.perform(get(url).header("Authorization",loginAs("staff-view-sale","AssignmentRolePassword"))).andExpect(status().isForbidden());
+    }
+    private long employee(String token,String code,boolean active) throws Exception {
+        return body(mvc.perform(json(post("/api/employees"),Map.of("employeeCode",code,"name",code,"department","Sales","active",active))
+            .header("Authorization",token)).andExpect(status().isCreated()).andReturn()).get("id").asLong();
+    }
     private String login() throws Exception {
         return loginAs("admin","StaffIntegrationTestPassword");
     }

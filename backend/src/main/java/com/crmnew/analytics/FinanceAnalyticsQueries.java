@@ -30,6 +30,8 @@ class FinanceAnalyticsQueries {
     record SalesDay(LocalDate date,BigDecimal revenue,BigDecimal cost,long postedSales) {}
     record AmountDay(LocalDate date,BigDecimal amount) {}
     record Aggregate(long id,String label,String code,BigDecimal revenue,BigDecimal cost) {}
+    record CategoryAggregate(String category,BigDecimal revenue,BigDecimal cost) {}
+    record CollectionsCohort(long count,BigDecimal collectible,BigDecimal receipts) {}
 
     List<SalesDay> salesDays(Instant start,Instant end) {
         String day=IST_DAY.formatted("e.occurred_at");
@@ -64,6 +66,37 @@ class FinanceAnalyticsQueries {
             group by e.customer_id,c.name,c.company
             order by sum(e.revenue-e.cost) desc,e.customer_id
             """,start,end,DIMENSION_LIMIT,r->aggregate(r,"Customer"));
+    }
+    List<CategoryAggregate> categories(Instant start,Instant end) {
+        return query(ENTRIES+"""
+            select coalesce(nullif(trim(p.category),''),'Uncategorized') as category_label,
+                   sum(e.revenue),sum(e.cost)
+            from entries e left join crm_product p on p.id=e.product_id
+            group by coalesce(nullif(trim(p.category),''),'Uncategorized')
+            order by sum(e.revenue-e.cost) desc,category_label asc
+            """,start,end,DIMENSION_LIMIT,r->new CategoryAggregate((String)r[0],money(r[1]),money(r[2])));
+    }
+    CollectionsCohort collectionsDue(LocalDate start,LocalDate end,Instant cutoff) {
+        var row=(Object[])db.createNativeQuery("""
+            with due_cohort(sale_id,amount) as (
+                select i.sale_id,i.total from crm_invoice i
+                where i.due_date >= :fromDate and i.due_date < :endDate and i.issued_at < :cutoff
+            ), receipts_by_sale(sale_id,amount) as (
+                select p.sale_id,sum(p.amount) from crm_sale_payment p
+                join due_cohort d on d.sale_id=p.sale_id
+                where p.recorded_at < :cutoff group by p.sale_id
+            ), credits_by_sale(sale_id,amount) as (
+                select r.sale_id,sum(r.total) from crm_sales_return r
+                join due_cohort d on d.sale_id=r.sale_id
+                where r.recorded_at < :cutoff group by r.sale_id
+            )
+            select count(*), coalesce(sum(d.amount-coalesce(c.amount,0)),0),
+                coalesce(sum(coalesce(p.amount,0)),0)
+            from due_cohort d left join receipts_by_sale p on p.sale_id=d.sale_id
+                left join credits_by_sale c on c.sale_id=d.sale_id
+            """).setParameter("fromDate",start).setParameter("endDate",end).setParameter("cutoff",cutoff)
+            .setHint("jakarta.persistence.query.timeout",2500).getSingleResult();
+        return new CollectionsCohort(((Number)row[0]).longValue(),money(row[1]),money(row[2]));
     }
     private <T> List<T> query(String sql,Instant start,Instant end,int cap,Function<Object[],T> row){
         var query=db.createNativeQuery(sql).setParameter("start",start).setParameter("end",end)

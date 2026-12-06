@@ -20,6 +20,8 @@ public class SalesOrderLine {
     @Column(name = "unit_price", precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal unitPrice;
     @Column(name = "unit_cost", precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal unitCost;
     @Column(name = "tax_rate", precision = 5, scale = 2, nullable = false, updatable = false) BigDecimal taxRate;
+    @org.hibernate.annotations.ColumnDefault("0")
+    @Column(precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal discount=BigDecimal.ZERO;
     @Column(precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal subtotal;
     @Column(precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal tax;
     @Column(precision = 19, scale = 2, nullable = false, updatable = false) BigDecimal total;

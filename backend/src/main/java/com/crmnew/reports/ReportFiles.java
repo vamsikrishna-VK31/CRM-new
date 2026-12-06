@@ -108,6 +108,8 @@ public final class ReportFiles {
     }
     private static byte[] pdf(ReportService.Report r, boolean report) {
         final int perPage=40;
+        int[] widths=report?pdfWidths(r):new int[]{138};
+        int pageWidth=Math.max(842,(int)Math.ceil(48+5.4*(Arrays.stream(widths).sum()+widths.length)));
         int pages=Math.max(1,(r.rows().size()+perPage-1)/perPage);
         List<byte[]> objects=new ArrayList<>();
         objects.add(ascii("<< /Type /Catalog /Pages 2 0 R >>"));
@@ -116,16 +118,16 @@ public final class ReportFiles {
         objects.add(ascii("<< /Type /Pages /Kids ["+kids+"] /Count "+pages+" >>"));
         objects.add(ascii("<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"));
         for(int i=0;i<pages;i++){
-            objects.add(ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(5+2*i)+" 0 R >>"));
+            objects.add(ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+pageWidth+" 595] /Resources << /Font << /F1 3 0 R >> >> /Contents "+(5+2*i)+" 0 R >>"));
             StringBuilder lines=new StringBuilder("BT /F1 9 Tf 12 TL 24 563 Td\n");
             pdfLine(lines,"CRM-New  |  "+r.name()+"  |  Page "+(i+1)+" of "+pages);
             if (report) pdfLine(lines,r.from()==null?"Current view":r.from()+" to "+r.to()+" (IST)");
             pdfLine(lines,r.note());
             if (report) pdfLine(lines,"Long cells are shortened; use CSV or XLSX for complete text and Unicode.");
             pdfLine(lines,"");
-            if (report) pdfLine(lines,pdfRow(labels(r),r.columns().size()));
+            if (report) pdfLine(lines,pdfRow(labels(r),widths));
             int start=i*perPage,end=Math.min(r.rows().size(),start+perPage);
-            for(int j=start;j<end;j++) pdfLine(lines,pdfRow(r.rows().get(j),r.columns().size()));
+            for(int j=start;j<end;j++) pdfLine(lines,pdfRow(r.rows().get(j),widths));
             if(r.rows().isEmpty()) pdfLine(lines,"No records match the report.");
             lines.append("ET\n");
             byte[] stream=lines.toString().getBytes(WIN);
@@ -147,11 +149,25 @@ public final class ReportFiles {
         file.writeBytes(ascii("trailer\n<< /Size "+(objects.size()+1)+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n"));
         return file.toByteArray();
     }
-    private static String pdfRow(List<?> row,int cols) {
-        int width=139/cols-1;
+    private static int[] pdfWidths(ReportService.Report report) {
+        int n=report.columns().size();
+        int[] widths=new int[n];
+        for(int i=0;i<n;i++){
+            var column=report.columns().get(i);
+            widths[i]=Math.max(8,column.label().length());
+            int cap="text".equals(column.type())?(n>5?26:40):40;
+            for(var row:report.rows()){
+                String s=text(row.get(i));
+                widths[i]=Math.max(widths[i],Math.min(cap,s.codePointCount(0,s.length())));
+            }
+        }
+        return widths;
+    }
+    private static String pdfRow(List<?> row,int[] widths) {
         StringBuilder line=new StringBuilder();
-        for(Object c:row){
-            String s=text(c).replaceAll("\\p{Cntrl}"," ");
+        for(int i=0;i<row.size();i++){
+            int width=widths[i];
+            String s=text(row.get(i)).replaceAll("\\p{Cntrl}"," ");
             s=s.codePoints().limit(width+1L).collect(StringBuilder::new,StringBuilder::appendCodePoint,StringBuilder::append).toString();
             if(s.codePointCount(0,s.length())>width) s=s.substring(0,s.offsetByCodePoints(0,width-1))+"~";
             line.append(String.format(Locale.ROOT,"%-"+width+"s ",s));

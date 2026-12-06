@@ -3,6 +3,7 @@ import {ChangeDetectionStrategy, Component, Input, OnDestroy, OnInit, inject, si
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {Subscription, finalize} from 'rxjs';
+import {StaffAssignmentsComponent} from './staff-assignments.component';
 
 type Employee={id:number;version:number;employeeCode:string;name:string;department:string;email:string|null;active:boolean};
 type AttendanceStatus='PRESENT'|'HALF_DAY'|'ABSENT'|'LEAVE';
@@ -13,7 +14,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
 @Component({
  selector:'crm-employees',
  changeDetection:ChangeDetectionStrategy.OnPush,
- imports:[FormsModule,MatButtonModule],
+ imports:[FormsModule,MatButtonModule,StaffAssignmentsComponent],
  styles:[`
    .staff-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
    .staff-form{margin-bottom:1rem}.staff-form label{min-width:0}
@@ -30,6 +31,10 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
     <button type="button" mat-stroked-button [attr.aria-pressed]="mode()==='directory'" (click)="switch('directory')">Directory</button>
     <button type="button" mat-stroked-button [attr.aria-pressed]="mode()==='attendance'" (click)="switch('attendance')">Attendance</button>
    </nav>
+   @if(assignmentEmployee();as person){
+    <button type="button" mat-button (click)="assignmentEmployee.set(null)">Back to employee directory</button>
+    @for(selected of [person];track selected.id){<crm-staff-assignments [token]="token" [employeeId]="selected.id" [name]="selected.name" [active]="selected.active" />}
+   } @else {
    @if(employeeDraft();as record){
     <article class="panel staff-form"><h2 id="staff-form-title">{{record.id ? 'Edit employee' : 'Add employee'}}</h2>
      <form aria-labelledby="staff-form-title" (ngSubmit)="saveEmployee()">
@@ -88,6 +93,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
          <td>{{e.department}}</td><td>{{e.active ? 'Active' : 'Inactive'}}</td>
          <td><div class="staff-actions">
           <button type="button" mat-button [disabled]="saving()" (click)="openEmployee(e)">Edit</button>
+          <button type="button" mat-button [disabled]="saving()" (click)="assignmentEmployee.set(e)">Assignments</button>
           <button type="button" mat-button [disabled]="saving()||!e.active" (click)="openAttendance(e)">Record attendance</button>
           <button type="button" mat-button [disabled]="saving()" (click)="switch('attendance',e)">History</button>
          </div></td>
@@ -114,6 +120,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
      <button type="button" mat-button [disabled]="loading()||!hasNext()" (click)="load(page()+1)">Next</button>
     </div>
    </article>
+   }
   </div>
  `,
 })
@@ -124,6 +131,7 @@ export class EmployeesComponent implements OnInit,OnDestroy {
  private writes=new Subscription();
  readonly mode=signal<'directory'|'attendance'>('directory');
  readonly selectedEmployee=signal<Employee|null>(null);
+ readonly assignmentEmployee=signal<Employee|null>(null);
  readonly activeOnly=signal(false);
  readonly employees=signal<Employee[]>([]);
  readonly attendance=signal<Attendance[]>([]);
@@ -141,7 +149,7 @@ export class EmployeesComponent implements OnInit,OnDestroy {
  ngOnDestroy(){this.read?.unsubscribe();this.writes.unsubscribe();}
  switch(mode:'directory'|'attendance', employee:Employee|null=null){
   if(this.saving())return;
-  this.mode.set(mode);this.selectedEmployee.set(employee);this.employeeDraft.set(null);this.attendanceDraft.set(null);
+  this.mode.set(mode);this.assignmentEmployee.set(null);this.selectedEmployee.set(employee);this.employeeDraft.set(null);this.attendanceDraft.set(null);
   this.notice.set('');this.load(0);
  }
  filterActive(active:boolean){this.activeOnly.set(active);this.load(0);}

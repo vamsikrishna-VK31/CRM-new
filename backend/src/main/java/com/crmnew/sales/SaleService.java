@@ -18,12 +18,17 @@ public class SaleService {
  public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
- @Transactional public Sale post(SaleInput i,String actor){
+ @Transactional public Sale post(SaleInput i,String actor){return postWithDiscount(i,BigDecimal.ZERO,actor);}
+ /** Trusted order orchestration only; the public direct-sale request never accepts discounts. */
+ @Transactional public Sale postQuoted(SaleInput i,BigDecimal discount,String actor){return postWithDiscount(i,discount,actor);}
+ private Sale postWithDiscount(SaleInput i,BigDecimal discount,String actor){
  if(i.quantity()<1||i.quantity()>1000000000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
  contacts.lockByIdAndKind(i.customerId(),Contact.Kind.CUSTOMER).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found"));
  Product p=products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found"));
  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
- Sale s=new Sale();s.reference=i.reference().trim();s.customerId=i.customerId();s.productId=p.id;s.warehouse=i.warehouse().trim().toUpperCase(Locale.ROOT);s.quantity=i.quantity();s.unitPrice=p.unitPrice;s.unitCost=p.unitCost;s.subtotal=money(p.unitPrice.multiply(BigDecimal.valueOf(i.quantity())));s.tax=money(s.subtotal.multiply(p.taxRate).movePointLeft(2));s.total=money(s.subtotal.add(s.tax));s.paid=BigDecimal.ZERO.setScale(2);s.postedAt=Instant.now();s.postedBy=actor;
+ BigDecimal gross=money(p.unitPrice.multiply(BigDecimal.valueOf(i.quantity())));
+ if(discount==null||discount.scale()>2||discount.signum()<0||discount.compareTo(gross)>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Line discount exceeds the allowed subtotal or precision.");
+ Sale s=new Sale();s.reference=i.reference().trim();s.customerId=i.customerId();s.productId=p.id;s.warehouse=i.warehouse().trim().toUpperCase(Locale.ROOT);s.quantity=i.quantity();s.unitPrice=p.unitPrice;s.unitCost=p.unitCost;s.discount=money(discount);s.subtotal=gross.subtract(s.discount);s.tax=money(s.subtotal.multiply(p.taxRate).movePointLeft(2));s.total=money(s.subtotal.add(s.tax));s.paid=BigDecimal.ZERO.setScale(2);s.postedAt=Instant.now();s.postedBy=actor;
  sales.saveAndFlush(s);
  catalog.move(new CatalogService.StockInput(p.id,s.warehouse,s.quantity,CatalogService.Direction.OUT,"SALE:"+s.id),actor);
  return s;

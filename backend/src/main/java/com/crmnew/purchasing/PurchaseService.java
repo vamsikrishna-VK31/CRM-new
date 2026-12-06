@@ -1,6 +1,5 @@
 package com.crmnew.purchasing;
 
-import com.crmnew.catalog.CatalogService;
 import com.crmnew.catalog.Product;
 import com.crmnew.catalog.ProductRepository;
 import jakarta.validation.Valid;
@@ -31,20 +30,20 @@ public class PurchaseService {
     public record OrderSummary(long id, String reference, long vendorId, String vendor, String warehouse, String status,
                                BigDecimal subtotal, Instant createdAt, Instant orderedAt, Instant receivedAt) {}
     public record LineView(long productId, String sku, String product, long quantity, BigDecimal unitCost,
-                           long returnedQuantity, long returnableQuantity) {}
+                           long returnedQuantity, long returnableQuantity, long receivedQuantity, long remainingQuantity) {}
     public record OrderDetail(OrderSummary order, List<LineView> lines) {}
 
     private final VendorRepository vendors;
     private final PurchaseOrderRepository orders;
     private final ProductRepository products;
-    private final CatalogService catalog;
+    private final PurchaseReceiptService receipts;
     private final PurchaseReturnService returns;
 
-    public PurchaseService(VendorRepository vendors, PurchaseOrderRepository orders, ProductRepository products, CatalogService catalog, PurchaseReturnService returns) {
+    public PurchaseService(VendorRepository vendors, PurchaseOrderRepository orders, ProductRepository products, PurchaseReceiptService receipts, PurchaseReturnService returns) {
         this.vendors = vendors;
         this.orders = orders;
         this.products = products;
-        this.catalog = catalog;
+        this.receipts = receipts;
         this.returns = returns;
     }
 
@@ -133,18 +132,7 @@ public class PurchaseService {
 
     @Transactional
     public OrderDetail receive(long id, String actor) {
-        PurchaseOrder order = locked(id);
-        if (order.status != PurchaseOrder.Status.ORDERED) throw conflict("Only ordered purchases may be received");
-        // A deterministic order for product locks prevents overlapping multi-line receipts from deadlocking.
-        var lines = order.lines.stream().sorted(Comparator.comparing(line -> line.productId)).toList();
-        for (PurchaseLine line : lines) {
-            catalog.move(new CatalogService.StockInput(line.productId, order.warehouse, line.quantity,
-                CatalogService.Direction.IN, "PURCHASE:" + order.id), actor);
-        }
-        order.receivedBy = actor;
-        order.receivedAt = Instant.now();
-        order.status = PurchaseOrder.Status.RECEIVED;
-        return detail(order);
+        return detail(receipts.receiveRemaining(id,actor));
     }
 
     private PurchaseOrder locked(long id) {
@@ -162,12 +150,13 @@ public class PurchaseService {
     }
 
     private OrderDetail detail(PurchaseOrder p) {
-        boolean received = p.status == PurchaseOrder.Status.RECEIVED;
-        Map<Long, Long> returned = received ? returns.quantities(p.id) : Map.of();
+        Map<Long, Long> received = receipts.receivedQuantities(p);
+        Map<Long, Long> returned = received.isEmpty() ? Map.of() : returns.quantities(p.id);
         return new OrderDetail(summary(p), p.lines.stream().map(l -> {
-            long done = returned.getOrDefault(l.productId, 0L);
-            return new LineView(l.productId, l.sku, l.productName, l.quantity, l.unitCost, done,
-                received ? l.quantity - done : 0);
+            long inbound = received.getOrDefault(l.productId, 0L);
+            long outbound = returned.getOrDefault(l.productId, 0L);
+            return new LineView(l.productId,l.sku,l.productName,l.quantity,l.unitCost,outbound,
+                inbound-outbound,inbound,l.quantity-inbound);
         }).toList());
     }
 

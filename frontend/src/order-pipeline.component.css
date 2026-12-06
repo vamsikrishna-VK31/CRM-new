@@ -5,7 +5,7 @@
 .order-modal form { margin-top: 1rem; }
 .order-detail-table { margin-top: .9rem; }
 .order-lines { display: grid; gap: .65rem; margin-top: .85rem; }
-.order-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) auto; gap: .65rem; align-items: end; }
+.order-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) minmax(0, .85fr) auto; gap: .65rem; align-items: end; }
 .order-confirm { padding: .8rem; margin-top: .75rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--canvas); }
 .order-total { text-align: right; }
 .amount { text-align: right; font-variant-numeric: tabular-nums; }
@@ -17,3 +17,8 @@
   .order-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .order-line button { grid-column: 1/-1; justify-self: start; }
 }
+
+.order-history { border: 1px solid var(--line); border-radius: .65rem; padding: .75rem; margin-top: .75rem; }
+.order-history h3 { font-size: .9rem; font-weight: 700; margin: 0; }
+.order-history ul { padding-left: 1.25rem; list-style: disc; font-size: .83rem; color: var(--muted,#475569); }
+.order-modal .form-actions { flex-wrap: wrap; }

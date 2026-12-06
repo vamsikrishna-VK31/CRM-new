@@ -24,10 +24,14 @@ class FinanceAnalyticsService {
                         BigDecimal recordedReceipts,BigDecimal bookedExpenses) {}
     public record Dimension(long id,String label,String code,BigDecimal netSales,BigDecimal netCost,
                             BigDecimal grossProfit,BigDecimal grossMarginPct) {}
+    public record CategoryDimension(String key,String label,BigDecimal netSales,BigDecimal netCost,BigDecimal grossProfit,BigDecimal grossMarginPct) {}
+    public record HealthFactor(String label,BigDecimal value,String unit,String method,String reason) {}
+    public record BusinessHealth(Integer score,String reason,List<HealthFactor> factors) {}
     public record Month(YearMonth month,BigDecimal netSales,BigDecimal operatingProfit,long postedSales) {}
     public record Forecast(YearMonth month,List<Month> sample,BigDecimal netSales,BigDecimal operatingProfit,String method,String reason) {}
     public record Overview(int days,Period period,Period previousPeriod,Totals totals,Totals previous,List<Point> trend,
-                           List<Dimension> products,List<Dimension> customers,Forecast forecast) {}
+                           List<Dimension> products,List<Dimension> customers,List<CategoryDimension> categories,
+                           Forecast forecast,BusinessHealth health) {}
 
     private static final class Bucket {
         BigDecimal sales=ZERO,cost=ZERO,expenses=ZERO,receipts=ZERO;
@@ -58,8 +62,29 @@ class FinanceAnalyticsService {
         List<Point> trend=start.datesUntil(today).map(d->bucket(byDate,d).point(d)).toList();
         List<Dimension> products=queries.products(instant(start),end).stream().map(FinanceAnalyticsService::dimension).toList();
         List<Dimension> customers=queries.customers(instant(start),end).stream().map(FinanceAnalyticsService::dimension).toList();
+        List<CategoryDimension> categories=queries.categories(instant(start),end).stream()
+            .map(a->new CategoryDimension(a.category(),a.category(),a.revenue(),a.cost(),
+                a.revenue().subtract(a.cost()),margin(a.revenue().subtract(a.cost()),a.revenue()))).toList();
+        Totals totals=sum(byDate,start,today).totals(),previous=sum(byDate,prior,start).totals();
         return new Overview(days,new Period(start,today.minusDays(1)),new Period(prior,start.minusDays(1)),
-            sum(byDate,start,today).totals(),sum(byDate,prior,start).totals(),trend,products,customers,forecast(byDate,month));
+            totals,previous,trend,products,customers,categories,forecast(byDate,month),health(totals,previous,queries.collectionsDue(start,today,end)));
+    }
+    private static BusinessHealth health(Totals current,Totals previous,FinanceAnalyticsQueries.CollectionsCohort due) {
+        BigDecimal growth=margin(current.netSales().subtract(previous.netSales()),previous.netSales());
+        BigDecimal collection=due.count()>0 && due.receipts().compareTo(due.collectible())<=0
+            ? margin(due.receipts(),due.collectible()) : null;
+        return new BusinessHealth(null,
+            "A composite score needs all four factors. Historical inventory valuation is not recorded, so inventory turnover cannot be calculated.",
+            List.of(
+                new HealthFactor("Revenue growth",growth,"%","Change in net sales vs the preceding period of the same length.",
+                    growth==null?"The comparison period has no positive net sales.":null),
+                new HealthFactor("Invoice collection rate",collection,"%","Cash received by the cutoff for invoices due in this period, divided by their total less non-cash credits posted by the cutoff.",
+                    collection==null?"There is no measurable collectible balance for this invoice cohort.":null),
+                new HealthFactor("Inventory turnover",null,"turns","Net cost of goods sold divided by average historical inventory value.",
+                    "Stock movement quantities do not preserve historical valuation. Current product costs are not used as a substitute."),
+                new HealthFactor("Gross margin",current.grossMarginPct(),"%","Gross profit divided by net sales; both exclude tax.",
+                    current.grossMarginPct()==null?"This period has no positive net sales.":null)
+            ));
     }
     private static Forecast forecast(Map<LocalDate,Bucket> byDate,YearMonth month){
         List<Month> sample=new ArrayList<>();

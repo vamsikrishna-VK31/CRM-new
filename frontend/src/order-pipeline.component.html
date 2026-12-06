@@ -22,7 +22,7 @@
       </table>
     </div>
   } @else if (!listError()) {
-    <div class="empty"><strong>No quotations yet</strong><p>Create a quote to lock in product prices for review.</p></div>
+    <div class="empty"><strong>No quotations yet</strong><p>Create a quote to capture product prices for review.</p></div>
   }
   @if (totalPages() > 1) {
     <div class="pager"><button mat-button type="button" [disabled]="loading() || page() === 0" (click)="move(-1)">Previous</button>
@@ -34,9 +34,9 @@
 @if (editing()) {
   <div class="modal-backdrop">
     <section class="panel modal order-modal" role="dialog" aria-modal="true" aria-labelledby="quote-title"
-      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
-      <h2 id="quote-title">Create quotation</h2>
-      <p>Prices and taxes are captured from the catalogue. Stock is checked when the order is delivered.</p>
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closeQuote()">
+      <h2 id="quote-title">{{ editingExisting() ? 'Revise quotation' : 'Create quotation' }}</h2>
+      <p>Catalogue prices and taxes are captured when you save. A discount is the amount for the whole line, before tax. Stock is checked at delivery.</p>
       <form (ngSubmit)="quote()" #quoteForm="ngForm">
         <div class="fields">
           <label>Customer ID <input cdkFocusInitial name="customerId" list="order-customers" type="number" min="1" required [(ngModel)]="customerId"></label>
@@ -49,31 +49,33 @@
             <div class="order-line">
               <label>Product ID <input [name]="'product-' + n" type="number" list="order-products" min="1" required [(ngModel)]="line.productId"></label>
               <label>Quantity <input [name]="'quantity-' + n" type="number" min="1" max="1000000000" step="1" required [(ngModel)]="line.quantity"></label>
+              <label>Line discount (INR) <input [name]="'discount-' + n" type="number" min="0" max="999999999999999" step="0.01" [(ngModel)]="line.discount" placeholder="0.00"></label>
               <button mat-button type="button" [disabled]="draft.length === 1" (click)="removeLine(n)" [attr.aria-label]="'Remove line ' + (n + 1)">Remove</button>
             </div>
           }
         </div>
         <button mat-button type="button" [disabled]="draft.length >= 30" (click)="addLine()">Add product line</button>
         @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
-        <div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="close()">Close</button>
-          <button mat-flat-button type="submit" [disabled]="busy() || quoteForm.invalid">{{ busy() ? 'Saving…' : 'Create quotation' }}</button></div>
+        <div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="closeQuote()">Close</button>
+          <button mat-flat-button type="submit" [disabled]="busy() || quoteForm.invalid">{{ busy() ? 'Saving…' : editingExisting() ? 'Save revision' : 'Create quotation' }}</button></div>
       </form>
     </section>
   </div>
 }
 
+@if (!editing()) {
 @if (detail(); as data) {
   <div class="modal-backdrop">
     <section class="panel modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-title"
       cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
       <h2 id="order-title">{{ data.order.reference }}</h2>
-      <p>{{ stateLabels[data.order.state] }} · Customer #{{ data.order.customerId }} · {{ data.order.warehouse }}</p>
+      <p>{{ stateLabels[data.order.state] }} · Customer #{{ data.order.customerId }} · {{ data.order.warehouse }} · Quote revision {{ data.order.revisionNumber }}</p>
       <div class="table-scroll order-detail-table" tabindex="0" aria-label="Order lines">
         <table>
-          <thead><tr><th scope="col">Product</th><th scope="col" class="amount">Quantity</th><th scope="col" class="amount">Unit price</th><th scope="col" class="amount">Line total</th><th scope="col">Posted sale</th></tr></thead>
+          <thead><tr><th scope="col">Product</th><th scope="col" class="amount">Quantity</th><th scope="col" class="amount">Unit price</th><th scope="col" class="amount">Discount</th><th scope="col" class="amount">Line total</th><th scope="col">Posted sale</th></tr></thead>
           <tbody>@for (line of data.lines; track line.id) {
             <tr><td><strong>{{ line.productName }}</strong> <small>{{ line.sku }}</small></td><td class="amount">{{ line.quantity }}</td>
-              <td class="amount">{{ line.unitPrice | currency:'INR' }}</td><td class="amount">{{ line.total | currency:'INR' }}</td>
+              <td class="amount">{{ line.unitPrice | currency:'INR' }}</td><td class="amount">{{ line.discount | currency:'INR' }}</td><td class="amount">{{ line.total | currency:'INR' }}</td>
               <td>{{ line.postedSaleId === null ? 'Not posted' : '#' + line.postedSaleId }}</td></tr>
           }</tbody>
         </table>
@@ -81,11 +83,37 @@
       <p class="order-total"><strong>Order total {{ data.order.total | currency:'INR' }}</strong> · Includes {{ data.order.tax | currency:'INR' }} tax</p>
       @if (data.order.state === 'DELIVERED') { <p>Each posted sale line can be invoiced in the Invoices workspace using its sale ID.</p> }
       @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
+      @if (historyError()) { <p class="error alert" role="alert">{{ historyError() }}</p> }
+      @if (historyLoading()) { <p role="status">Loading revision history…</p> }
+      @if (history(); as versions) {
+        <section class="order-history" aria-label="Immutable quotation revisions">
+          <h3>Saved quote revisions</h3>
+          @for (revision of versions; track revision.id) {
+            <button mat-button type="button" (click)="selectedRevision.set(revision)">{{ 'Revision ' + revision.revisionNumber }} · {{ revision.recordedBy }} · {{ revision.recordedAt | date:'medium' }}</button>
+          } @empty { <p>No captured revisions. Older quotes are captured before their next edit or approval.</p> }
+          @if (historyPages() > 1) {
+            <div class="pager">
+              <button mat-button type="button" [disabled]="historyLoading() || historyPage() === 0" (click)="loadHistory(historyPage() - 1)">Newer</button>
+              <span>Page {{ historyPage() + 1 }} of {{ historyPages() }}</span>
+              <button mat-button type="button" [disabled]="historyLoading() || historyPage() + 1 >= historyPages()" (click)="loadHistory(historyPage() + 1)">Older</button>
+            </div>
+          }
+          @if (selectedRevision(); as revision) {
+            <p><strong>Revision {{ revision.revisionNumber }}</strong> · Customer #{{ revision.snapshot.order.customerId }} · {{ revision.snapshot.order.warehouse }} · {{ revision.snapshot.order.total | currency:'INR' }}</p>
+            <ul>
+              @for (line of revision.snapshot.lines; track line.id) {
+                <li>{{ line.productName }} · {{ line.quantity }} × {{ line.unitPrice | currency:'INR' }} · {{ line.discount | currency:'INR' }} discount · {{ line.total | currency:'INR' }} total</li>
+              }
+            </ul>
+          }
+        </section>
+      }
       @if (pendingAction(); as action) {
         <div class="order-confirm">
           <strong>{{ actionLabels[action] }}?</strong>
           @if (action === 'deliver') { <p>This deducts stock and posts each line as a sale in one transaction. Delivery cannot be undone here.</p> }
           @else if (action === 'cancel') { <p>A cancelled order cannot be reopened. No stock has been posted.</p> }
+          @else if (action === 'approve') { <p>Approve reviewed quote revision {{ data.order.revisionNumber }}. If it changed, reopen it to review the latest version.</p> }
           @else { <p>This advances the quotation and does not post stock or a payment.</p> }
           <div class="form-actions">
             <button mat-button type="button" [disabled]="busy()" (click)="pendingAction.set(null)">Back</button>
@@ -95,7 +123,9 @@
       } @else {
         <div class="form-actions">
           <button mat-button type="button" cdkFocusInitial (click)="close()">Close</button>
+          <button mat-button type="button" [disabled]="historyLoading()" (click)="loadHistory()">Revision history</button>
           @if (canManage) {
+            @if (data.order.state === 'QUOTATION') { <button mat-button type="button" (click)="edit()">Edit quotation</button> }
             @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED') {
               <button mat-button type="button" (click)="ask('cancel')">Cancel order</button>
             }
@@ -107,4 +137,5 @@
       }
     </section>
   </div>
+}
 }

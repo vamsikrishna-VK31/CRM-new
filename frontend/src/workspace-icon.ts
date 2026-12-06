@@ -16,6 +16,7 @@ const paths: Record<string, string> = {
   wallet: 'M3 6h17v14H3z M3 6l13-3 1 3 M16 11h5v5h-5z M17.7 13.5h.01',
   note: 'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 17h7',
   returns: 'M3 9h13a4 4 0 0 1 0 8h-3 M8 4L3 9l5 5',
+  reconciliation: 'M4 4h16v16H4z M4 9h16 M8 14h3 M14 15l2 2 3-4',
   collection: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4 M15 16l1.5 1.5L19 15',
   receipt: 'M5 3l2 2 2-2 3 2 3-2 2 2 2-2v18l-2-2-2 2-3-2-3 2-2-2-2 2z M8 10h8 M8 15h8',
   budget: 'M4 5h16v14H4z M4 10h16 M9 10v9 M15 10v9',
@@ -32,7 +33,7 @@ const paths: Record<string, string> = {
 const sections: Record<string,string> = {
   Dashboard:'grid', 'Business Intelligence':'chart', Leads:'leads', Customers:'people', Sales:'cart',
   'Order Pipeline':'pipeline', Tasks:'tasks', Products:'box', Inventory:'stock', Warehouses:'warehouse', 'Stock Tracking':'tracking',
-  Purchases:'truck', Employees:'people', Payments:'wallet', Collections:'collection', 'Sales Returns':'returns', Invoices:'note', Expenses:'receipt',
+  Purchases:'truck', Employees:'people', Payments:'wallet', 'Bank Reconciliation':'reconciliation', Collections:'collection', 'Sales Returns':'returns', Invoices:'note', Expenses:'receipt',
   Budgets:'budget', 'Profit Analytics':'chart', Reports:'note', Notifications:'bell', Administration:'shield',
 };
 

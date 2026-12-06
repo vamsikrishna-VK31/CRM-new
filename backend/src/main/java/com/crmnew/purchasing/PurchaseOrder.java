@@ -9,7 +9,7 @@ import java.util.List;
 @Entity
 @Table(name = "crm_purchase_order")
 class PurchaseOrder {
-    enum Status { DRAFT, ORDERED, RECEIVED }
+    enum Status { DRAFT, ORDERED, PARTIAL, RECEIVED }
 
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     Long id;

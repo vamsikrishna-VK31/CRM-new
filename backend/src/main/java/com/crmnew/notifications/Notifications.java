@@ -85,7 +85,50 @@ class Notifications {
             alerts.add(new Alert(key("invoice", r[0], r[4]), "OVERDUE_INVOICE", "warning",
                     "Overdue invoice " + r[1], "₹" + ((BigDecimal) r[3]).toPlainString() + " outstanding",
                     (LocalDate) r[2], false)));
+        addWorkflow(alerts,today);
         return List.copyOf(alerts);
+    }
+
+    private void addWorkflow(List<Alert> alerts,LocalDate today){
+        workflow(alerts,today,WorkflowAlert.Type.TASK_DUE, """
+                select w.id,t.title,w.occurrenceDate from WorkflowAlert w join CrmTask t on t.id=w.subjectId
+                where w.workspaceKey=:workspace and w.type=:type and w.occurrenceDate >= :first
+                  and w.occurrenceDate=:today and t.state=OPEN and t.dueDate=w.occurrenceDate
+                order by w.occurrenceDate desc,w.id desc
+                """,true);
+        workflow(alerts,today,WorkflowAlert.Type.LEAD_FOLLOWUP, """
+                select w.id,c.name,w.occurrenceDate from WorkflowAlert w join Contact c on c.id=w.subjectId
+                where w.workspaceKey=:workspace and w.type=:type and w.occurrenceDate >= :first
+                  and c.kind=LEAD and c.followUp=w.occurrenceDate and (c.stage is null or (c.stage<>WON and c.stage<>LOST))
+                order by w.occurrenceDate desc,w.id desc
+                """,false);
+        workflow(alerts,today,WorkflowAlert.Type.NEW_CUSTOMER, """
+                select w.id,c.name,w.occurrenceDate from WorkflowAlert w join Contact c on c.id=w.subjectId
+                where w.workspaceKey=:workspace and w.type=:type and w.occurrenceDate >= :first and c.kind=CUSTOMER
+                order by w.occurrenceDate desc,w.id desc
+                """,false);
+        workflow(alerts,today,WorkflowAlert.Type.NEW_ORDER, """
+                select w.id,o.id,w.occurrenceDate from WorkflowAlert w join SalesOrder o on o.id=w.subjectId
+                where w.workspaceKey=:workspace and w.type=:type and w.occurrenceDate >= :first
+                order by w.occurrenceDate desc,w.id desc
+                """,false);
+    }
+
+    private void workflow(List<Alert> alerts,LocalDate today,WorkflowAlert.Type type,String jpql,boolean todayOnly){
+        var query=db.createQuery(jpql,Object[].class).setParameter("workspace",WorkflowReminders.WORKSPACE)
+                .setParameter("type",type).setParameter("first",today.minusDays(14));
+        if(todayOnly)query.setParameter("today",today);
+        query.setMaxResults(LIMIT).getResultList().forEach(r->{
+            String key=key("workflow",r[0],0);
+            var day=(LocalDate)r[2];
+            Alert alert=switch(type){
+                case TASK_DUE -> new Alert(key,type.name(),"warning","Task due: "+r[1],"This task is scheduled for today.",day,false);
+                case LEAD_FOLLOWUP -> new Alert(key,type.name(),"warning","Follow up with "+r[1],"The lead is still open.",day,false);
+                case NEW_CUSTOMER -> new Alert(key,type.name(),"info","New customer: "+r[1],"Customer record created on "+day+".",null,false);
+                case NEW_ORDER -> new Alert(key,type.name(),"info","New sales pipeline record #"+r[1],"Record started on "+day+". It may still be a quotation.",null,false);
+            };
+            alerts.add(alert);
+        });
     }
 
     private static String key(String source, Object id, Object... revisions) {

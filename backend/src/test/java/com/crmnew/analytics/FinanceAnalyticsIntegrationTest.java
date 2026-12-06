@@ -46,6 +46,7 @@ class FinanceAnalyticsIntegrationTest {
     @Test void aggregatesByIstDateAndDoesNotTreatNoncashCreditAsCashMovement() throws Exception {
         LocalDate today=LocalDate.now(IST),yesterday=today.minusDays(1);
         var sale=sale("AN-SALE",yesterday.atTime(0,30).atZone(IST).toInstant(),100,2);
+        sale("AN-PRIOR",yesterday.minusDays(7).atTime(12,0).atZone(IST).toInstant(),200,1);
         Payment p=new Payment();p.saleId=sale.id;p.reference="AN-PAY";p.amount=bd(100);p.method=Payment.Method.UPI;
         p.recordedAt=yesterday.atTime(0,45).atZone(IST).toInstant();p.recordedBy="admin";db.persist(p);
         expense("AN-EXP",yesterday,50);db.flush();
@@ -53,6 +54,13 @@ class FinanceAnalyticsIntegrationTest {
             insert into crm_sales_return(reference,sale_id,product_id,warehouse,quantity,subtotal,tax,total,product_cost,reason,recorded_at,recorded_by)
             values (?,?,?,?,?,?,?,?,?,?,?,?)
             ""","AN-RETURN",sale.id,sale.productId,"MAIN",1,bd(100),bd(0),bd(100),bd(60),"Sample return",yesterday.atTime(14,0).atZone(IST).toOffsetDateTime(),"admin");
+
+        // Count only cash and credits recorded by close. The invoice denominator is reduced by the non-cash credit.
+        sql.update("""
+            insert into crm_invoice (sale_id,invoice_number,sale_reference,customer_id,issued_date,due_date,issued_at,issued_by,subtotal,tax,total)
+            values (?,?,?,?,?,?,?,?,?,?,?)
+            """,sale.id,"INV-AN-TEST",sale.reference,sale.customerId,yesterday,yesterday,
+            yesterday.atTime(0,30).atZone(IST).toOffsetDateTime(),"admin",bd(200),bd(0),bd(200));
 
         mvc.perform(get("/api/analytics?days=7").header("Authorization",login()))
             .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
@@ -65,6 +73,13 @@ class FinanceAnalyticsIntegrationTest {
             .andExpect(jsonPath("$.trend[6].netSales").value(100))
             .andExpect(jsonPath("$.products[0].grossMarginPct").value(40))
             .andExpect(jsonPath("$.customers[0].grossProfit").value(40))
+            .andExpect(jsonPath("$.categories[0].label").value("Office furniture"))
+            .andExpect(jsonPath("$.categories[0].grossProfit").value(40))
+            .andExpect(jsonPath("$.health.score").value(nullValue()))
+            .andExpect(jsonPath("$.health.factors[0].value").value(-50))
+            .andExpect(jsonPath("$.health.factors[1].value").value(100))
+            .andExpect(jsonPath("$.health.factors[2].value").value(nullValue()))
+            .andExpect(jsonPath("$.health.factors[3].value").value(40))
             .andExpect(jsonPath("$.forecast.netSales").value(nullValue()));
     }
 
@@ -87,7 +102,7 @@ class FinanceAnalyticsIntegrationTest {
     }
 
     private Sale sale(String ref,Instant at,long unit,long units){
-        Product product=new Product();product.sku=ref;product.name="Product "+ref;product.unitPrice=bd(unit);product.unitCost=bd(60);product.taxRate=bd(0);db.persist(product);
+        Product product=new Product();product.sku=ref;product.name="Product "+ref;product.category="Office furniture";product.unitPrice=bd(unit);product.unitCost=bd(60);product.taxRate=bd(0);db.persist(product);
         Contact c=new Contact();c.name="Customer "+ref;c.kind=Contact.Kind.CUSTOMER;db.persist(c);
         Sale s=new Sale();s.reference=ref;s.customerId=c.id;s.productId=product.id;s.warehouse="MAIN";
         s.quantity=units;s.unitPrice=bd(unit);s.unitCost=bd(60);s.subtotal=bd(unit*units);s.tax=bd(0);s.total=s.subtotal;s.paid=bd(0);

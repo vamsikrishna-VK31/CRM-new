@@ -30,7 +30,22 @@ public class SalesOrderController {
         return service.quote(request, user.getName());
     }
 
-    @PostMapping("/{id}/{action:approve|order|deliver|cancel}")
+    @PutMapping("/{id}/quotation")
+    public SalesOrderService.OrderDetail revise(@PathVariable long id,
+          @Valid @RequestBody SalesOrderService.ReviseRequest request, Principal user) {
+        return service.revise(id,request,user.getName());
+    }
+    @GetMapping("/{id}/revisions")
+    public SalesOrderService.RevisionPage revisions(@PathVariable long id, @RequestParam(defaultValue="0") int page,
+                                                   @RequestParam(defaultValue="10") int size) {
+        return service.revisionHistory(id,page,size);
+    }
+    @PostMapping("/{id}/approve")
+    public SalesOrderService.OrderDetail approve(@PathVariable long id,
+          @Valid @RequestBody SalesOrderService.ApprovalRequest request,Principal user) {
+        return service.approve(id,request,user.getName());
+    }
+    @PostMapping("/{id}/{action:order|deliver|cancel}")
     public SalesOrderService.OrderDetail transit(@PathVariable long id, @PathVariable String action, Principal user) {
         return service.transition(id, SalesOrderService.Action.valueOf(action.toUpperCase(Locale.ROOT)), user.getName());
     }

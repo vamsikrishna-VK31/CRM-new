@@ -11,12 +11,17 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.io.ByteArrayInputStream;
+import java.util.zip.ZipInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class ReportIntegrationTest {
     @Autowired EntityManager db;
+    @Autowired JdbcTemplate sql;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
 
@@ -78,6 +84,55 @@ class ReportIntegrationTest {
             .andExpect(status().isBadRequest());
     }
 
+    @Test void invoiceReportUsesExactIssueTimeAndOriginalAmountsWithLiveBalances() throws Exception {
+        Instant saleDate=Instant.parse("2026-01-01T00:00:00Z");
+        String issued="2026-01-09T18:30:00.123456Z";
+        Product p=new Product();p.name="Lamp";p.sku="RPT-LAMP";p.unitCost=bd("60");p.unitPrice=bd("100");p.taxRate=bd("18");db.persist(p);
+        Contact c=new Contact();c.name="Customer";c.kind=Contact.Kind.CUSTOMER;db.persist(c);
+        Sale sale=new Sale();sale.reference="INV-SALE";sale.customerId=c.id;sale.productId=p.id;sale.warehouse="MAIN";sale.quantity=2;
+        sale.unitPrice=bd("100");sale.unitCost=bd("60");sale.subtotal=bd("200");sale.tax=bd("36");sale.total=bd("236");
+        sale.paid=bd("73.25");sale.credited=bd("40.50");sale.postedAt=saleDate;sale.postedBy="admin";db.persist(sale);db.flush();
+        sql.update("""
+            insert into crm_invoice (sale_id,invoice_number,sale_reference,customer_id,issued_date,due_date,issued_at,issued_by,subtotal,tax,total)
+            values (?,?,?,?,?,?,?,?,?,?,?)
+            """,sale.id,"INV-00000999",sale.reference,c.id,LocalDate.parse("2026-01-10"),LocalDate.parse("2026-01-25"),
+            OffsetDateTime.parse(issued),"admin",bd("200"),bd("36"),bd("236"));
+        String token=login();
+        String filters="?from=2026-01-10&to=2026-01-10";
+        mvc.perform(get("/api/reports/invoices"+filters).header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.rows[0][0]").value("INV-00000999"))
+            .andExpect(jsonPath("$.rows[0][1]").value(issued))
+            .andExpect(jsonPath("$.rows[0][2]").value("2026-01-25"))
+            .andExpect(jsonPath("$.rows[0][4]").value(200)).andExpect(jsonPath("$.rows[0][5]").value(36))
+            .andExpect(jsonPath("$.rows[0][6]").value(236)).andExpect(jsonPath("$.rows[0][7]").value(40.5))
+            .andExpect(jsonPath("$.rows[0][8]").value(73.25)).andExpect(jsonPath("$.rows[0][9]").value(122.25))
+            .andExpect(jsonPath("$.rows[0][10]").value(LocalDate.now(ReportService.BUSINESS_ZONE).isAfter(LocalDate.parse("2026-01-25"))));
+        mvc.perform(get("/api/reports/invoices?from=2026-01-09&to=2026-01-09").header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.rows").isEmpty());
+        String csv=export(token,filters,"csv");
+        assertTrue(csv.contains(issued));assertTrue(csv.contains("122.25"));assertTrue(csv.contains("INV-00000999"));
+        String pdf=export(token,filters,"pdf");
+        assertTrue(pdf.startsWith("%PDF-1.4"));assertTrue(pdf.contains(issued));assertTrue(pdf.contains("122.25"));assertTrue(pdf.contains("INV-00000999"));
+        byte[] xlsx=exportBytes(token,filters,"xlsx");
+        try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(xlsx))){
+            boolean inspected=false;
+            for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()){
+                if("xl/worksheets/report.xml".equals(entry.getName())){
+                    String sheet=new String(zip.readAllBytes(),StandardCharsets.UTF_8);
+                    assertTrue(sheet.contains(issued));assertTrue(sheet.contains("<v>122.25</v>"));inspected=true;
+                }
+            }
+            assertTrue(inspected);
+        }
+    }
+    private byte[] exportBytes(String token,String filters,String format) throws Exception {
+        return mvc.perform(get("/api/reports/invoices/export"+filters+"&format="+format).header("Authorization",token))
+            .andExpect(status().isOk()).andExpect(header().string("Content-Disposition","attachment; filename=\"invoices."+format+"\""))
+            .andReturn().getResponse().getContentAsByteArray();
+    }
+    private String export(String token,String filters,String format) throws Exception {
+        return new String(exportBytes(token,filters,format),StandardCharsets.UTF_8);
+    }
     private String login() throws Exception {
         var result=mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("username","admin","password","ReportIntegrationTestPassword"))))

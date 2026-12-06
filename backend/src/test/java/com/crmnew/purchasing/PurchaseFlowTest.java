@@ -31,6 +31,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PurchaseFlowTest {
     @Autowired PurchaseService purchases;
     @Autowired PurchaseReturnService returns;
+    @Autowired PurchaseReceiptService receipts;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired CatalogService catalog;
     @Autowired StockMovementRepository movements;
     @Autowired ProductRepository products;
@@ -178,6 +180,78 @@ class PurchaseFlowTest {
     private PurchaseReturnService.ReturnInput returnRequest(String reference, long product, long quantity) {
         return new PurchaseReturnService.ReturnInput(reference, "Incorrect items",
             List.of(new PurchaseReturnService.ReturnLineInput(product, quantity)));
+    }
+
+    @Test
+    void partialReceiptAndReturnRespectPhysicalQuantityAndFinalReceiptOnlyBooksRemainder() {
+        long a=addProduct(), b=addProduct();
+        String warehouse="BLR-"+shortKey().toUpperCase(java.util.Locale.ROOT);
+        long id=draft(warehouse,line(a,5),line(b,2)).order().id();
+        purchases.order(id);
+        var request=shipment("SUP-"+shortKey(),a,2);
+        var partial=receipts.receive(id,request,"admin");
+        assertEquals(partial.id(),receipts.receive(id,request,"admin").id());
+        assertConflict(() -> receipts.receive(id,shipment(request.reference(),a,1),"admin"));
+        assertConflict(() -> receipts.receive(id,shipment("EXCESS-"+shortKey(),a,4),"admin"));
+        assertEquals("PARTIAL", purchases.detail(id).order().status());
+        assertEquals(2,purchases.detail(id).lines().getFirst().receivedQuantity());
+        assertEquals(3,purchases.detail(id).lines().getFirst().remainingQuantity());
+        assertConflict(() -> returns.post(id,returnRequest("RT-"+shortKey(),a,3),"admin"));
+        returns.post(id,returnRequest("RT-"+shortKey(),a,1),"admin");
+        assertEquals(1,purchases.detail(id).lines().getFirst().returnableQuantity());
+        assertEquals(1,movements.balance(a,warehouse));
+        purchases.receive(id,"admin");
+        assertEquals("RECEIVED",purchases.detail(id).order().status());
+        assertEquals(4,movements.balance(a,warehouse));
+        assertEquals(2,movements.balance(b,warehouse));
+        assertEquals(2,receipts.list(id,0,25).getTotalElements());
+        assertTrue(receipts.list(id,0,25).getContent().stream().flatMap(r->r.lines().stream())
+            .allMatch(r->r.movementId()!=null));
+        assertEquals(partial.id(),receipts.receive(id,request,"admin").id());
+        assertConflict(() -> purchases.receive(id,"admin"));
+    }
+
+    @Test
+    void failedPartialReceiptRollsBackHeaderAndEarlierStockWork() {
+        long a=addProduct(), b=addProduct();
+        String warehouse="BLR-"+shortKey().toUpperCase(java.util.Locale.ROOT);
+        long id=draft(warehouse,line(a,2),line(b,2)).order().id();
+        purchases.order(id);
+        var inactive=products.findById(b).orElseThrow();
+        inactive.active=false;
+        products.saveAndFlush(inactive);
+        var request=new PurchaseReceiptService.Input("ROLLBACK-"+shortKey(),
+            List.of(new PurchaseReceiptService.LineInput(a,1),new PurchaseReceiptService.LineInput(b,1)));
+        assertConflict(() -> receipts.receive(id,request,"admin"));
+        assertEquals(0,movements.balance(a,warehouse));
+        assertEquals(0,receipts.list(id,0,25).getTotalElements());
+        assertEquals("ORDERED",purchases.detail(id).order().status());
+    }
+
+    @Test
+    void preMigrationFullReceiptAndReturnKeepTheirOriginalEntitlement() {
+        long product=addProduct();
+        String warehouse="BLR-"+shortKey().toUpperCase(java.util.Locale.ROOT);
+        long id=draft(warehouse,line(product,3)).order().id();
+        purchases.order(id);
+        catalog.move(new CatalogService.StockInput(product,warehouse,3,CatalogService.Direction.IN,"PURCHASE:"+id),"admin");
+        jdbc.update("update crm_purchase_order set status='RECEIVED', received_at=CURRENT_TIMESTAMP, received_by='admin' where id=?",id);
+        var legacy=receipts.list(id,0,25).getContent().getFirst();
+        assertTrue(legacy.legacy());
+        assertNull(legacy.reference());
+        assertEquals(3,legacy.lines().getFirst().quantity());
+        assertEquals(3,purchases.detail(id).lines().getFirst().returnableQuantity());
+        returns.post(id,returnRequest("LEGACY-"+shortKey(),product,1),"admin");
+        assertEquals(2,purchases.detail(id).lines().getFirst().returnableQuantity());
+        assertEquals(2,movements.balance(product,warehouse));
+    }
+
+    private static PurchaseReceiptService.Input shipment(String reference,long product,long quantity) {
+        return new PurchaseReceiptService.Input(reference,List.of(new PurchaseReceiptService.LineInput(product,quantity)));
+    }
+
+    private static void assertConflict(org.junit.jupiter.api.function.Executable work) {
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,work).getStatusCode());
     }
 
     private PurchaseService.OrderDetail draft(String warehouse, PurchaseService.LineInput... lines) {

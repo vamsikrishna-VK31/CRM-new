@@ -11,10 +11,12 @@ import org.springframework.web.bind.annotation.*;
 public class PurchaseController {
     private final PurchaseService purchases;
     private final PurchaseReturnService returns;
+    private final PurchaseReceiptService receipts;
 
-    public PurchaseController(PurchaseService purchases, PurchaseReturnService returns) {
+    public PurchaseController(PurchaseService purchases, PurchaseReturnService returns, PurchaseReceiptService receipts) {
         this.purchases = purchases;
         this.returns = returns;
+        this.receipts = receipts;
     }
 
     @GetMapping("/vendors")
@@ -58,6 +60,18 @@ public class PurchaseController {
     PurchaseReturnService.ReturnView recordReturn(@PathVariable long id,
             @Valid @RequestBody PurchaseReturnService.ReturnInput input, Principal actor) {
         return returns.post(id, input, actor.getName());
+    }
+
+    @GetMapping("/purchases/{id}/receipts")
+    Page<PurchaseReceiptService.ReceiptView> receipts(@PathVariable long id,
+        @RequestParam(defaultValue = "0") int page,@RequestParam(defaultValue = "25") int size) {
+        return receipts.list(id,page,size);
+    }
+
+    @PostMapping("/purchases/{id}/receipts")
+    PurchaseReceiptService.ReceiptView recordReceipt(@PathVariable long id,
+        @Valid @RequestBody PurchaseReceiptService.Input input,Principal actor) {
+        return receipts.receive(id,input,actor.getName());
     }
 
     @PostMapping("/purchases/{id}/receive")

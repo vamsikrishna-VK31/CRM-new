@@ -45,6 +45,8 @@ test('workspace defaults and mutation affordances follow assigned roles', async 
  assert.equal(canPostSalesReturns('MANAGER'),false);
  assert.equal(canPostSalesReturns('ACCOUNTANT'),true);
  assert.equal(isWorkspaceVisible('ACCOUNTANT','Collections'),true);
+ assert.equal(isWorkspaceVisible('ACCOUNTANT','Bank Reconciliation'),true);
+ assert.equal(isWorkspaceVisible('SALES_EXECUTIVE','Bank Reconciliation'),false);
  assert.equal(isWorkspaceVisible('INVENTORY_MANAGER','Stock Tracking'),true);
  assert.equal(isWorkspaceVisible('SALES_EXECUTIVE','Stock Tracking'),false);
  assert.equal(canApproveSalesOrders('SALES_EXECUTIVE'),false);

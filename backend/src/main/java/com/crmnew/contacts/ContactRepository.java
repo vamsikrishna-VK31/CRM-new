@@ -14,5 +14,7 @@ public interface ContactRepository extends JpaRepository<Contact,Long> {
  long countLinkedSales(@Param("id") long id);
  @Query("select count(o.id) from SalesOrder o where o.customerId=:id")
  long countLinkedOrders(@Param("id") long id);
+ @Query(value="select count(*) from crm_staff_assignment where lead_id=:id",nativeQuery=true)
+ long countAssignments(@Param("id") long id);
  long countByKind(Contact.Kind kind);
 }

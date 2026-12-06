@@ -4,7 +4,7 @@ const financeWrite=['SUPER_ADMIN','BUSINESS_OWNER','ACCOUNTANT'];
 const relationship=[...core,'SALES_EXECUTIVE'];
 const stock=[...core,'INVENTORY_MANAGER'];
 const access:Record<string,readonly string[]>={
- Dashboard:finance, Reports:finance, Invoices:finance, Payments:finance, Collections:finance, 'Sales Returns':finance, Expenses:finance, Budgets:finance,
+ Dashboard:finance, Reports:finance, Invoices:finance, Payments:finance, 'Bank Reconciliation':finance, Collections:finance, 'Sales Returns':finance, Expenses:finance, Budgets:finance,
  Leads:relationship, Customers:relationship, Tasks:relationship, 'Order Pipeline':relationship, Sales:[...relationship,'ACCOUNTANT'],
  Products:[...stock,'ACCOUNTANT','SALES_EXECUTIVE'], Inventory:stock, Purchases:stock, Warehouses:stock, 'Stock Tracking':stock,
  Administration:['SUPER_ADMIN'], 'Business Intelligence':finance, 'Profit Analytics':finance,

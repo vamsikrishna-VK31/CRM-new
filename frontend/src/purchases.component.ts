@@ -7,15 +7,17 @@ import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
 
 type Page<T> = { content: T[]; totalPages: number; totalElements: number };
-type PurchaseStatus = 'DRAFT' | 'ORDERED' | 'RECEIVED';
+type PurchaseStatus = 'DRAFT' | 'ORDERED' | 'PARTIAL' | 'RECEIVED';
 type Vendor = { id: number; code: string; name: string; email: string | null; phone: string | null };
 type Product = { id: number; sku: string; name: string; active: boolean; unitCost: number };
 type Purchase = { id: number; reference: string; vendor: string; warehouse: string; status: PurchaseStatus; subtotal: number; createdAt: string; receivedAt: string | null };
 type Line = { productId: number | null; quantity: number; unitCost: number | null };
 type OrderDetail = { order: Purchase; lines: OrderLine[] };
-type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number };
+type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number; receivedQuantity: number; remainingQuantity: number };
 type PurchaseReturn = { id: number; reference: string; reason: string; subtotal: number; recordedAt: string;
   lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number }[] };
+type Receipt = { id:number|null; reference:string|null; legacy:boolean; receivedAt:string|null; receivedBy:string|null;
+  lines:{productId:number;sku:string;product:string;quantity:number;movementId:number|null}[] };
 const PAGE_SIZE = 25;
 
 @Component({
@@ -31,6 +33,7 @@ export class PurchasesComponent implements OnInit {
   private listRequest?: Subscription;
   private detailRequest?: Subscription;
   private returnListRequest?: Subscription;
+  private receiptListRequest?: Subscription;
 
   readonly orders = signal<Purchase[]>([]);
   readonly vendors = signal<Vendor[]>([]);
@@ -51,6 +54,13 @@ export class PurchasesComponent implements OnInit {
   readonly returnPages = signal(0);
   readonly returnEditor = signal(false);
   readonly loadingReturns = signal(false);
+  readonly receipts = signal<Receipt[]>([]);
+  readonly receiptPage = signal(0);
+  readonly receiptPages = signal(0);
+  readonly receiptEditor = signal(false);
+  readonly loadingReceipts = signal(false);
+  receiptReference = '';
+  receiptQuantities: Record<number,number|null> = {};
   returnReference = '';
   returnReason = '';
   returnQuantities: Record<number, number | null> = {};
@@ -58,7 +68,7 @@ export class PurchasesComponent implements OnInit {
   readonly notice = signal('');
   readonly error = signal('');
   readonly lookupError = signal('');
-  readonly statusText: Record<PurchaseStatus, string> = { DRAFT: 'Draft', ORDERED: 'Ordered', RECEIVED: 'Received' };
+  readonly statusText: Record<PurchaseStatus, string> = { DRAFT: 'Draft', ORDERED: 'Ordered', PARTIAL: 'Partially received', RECEIVED: 'Received' };
   vendorForm = { code: '', name: '', email: '', phone: '' };
   reference = '';
   warehouse = '';
@@ -202,6 +212,11 @@ export class PurchasesComponent implements OnInit {
     if (this.busy()) return;
     this.detailRequest?.unsubscribe();
     this.returnListRequest?.unsubscribe();
+    this.receiptListRequest?.unsubscribe();
+    this.receiptEditor.set(false);
+    this.receipts.set([]);
+    this.receiptPage.set(0);
+    this.receiptPages.set(0);
     this.confirmation.set(null);
     this.detail.set(null);
     this.returnEditor.set(false);
@@ -217,10 +232,55 @@ export class PurchasesComponent implements OnInit {
       .subscribe({
         next: data => {
           this.detail.set(data);
-          if (data.order.status === 'RECEIVED') this.readReturns(id, 0);
+          if (this.hasReceived(data)) { this.readReceipts(id,0); this.readReturns(id,0); }
         },
         error: err => this.error.set(this.message(err, 'Could not load that order.'))
       });
+  }
+
+  canReceive(data:OrderDetail):boolean { return data.order.status === 'ORDERED' || data.order.status === 'PARTIAL'; }
+
+  hasReceived(data:OrderDetail):boolean { return data.order.status === 'RECEIVED' || data.order.status === 'PARTIAL'; }
+
+  readReceipts(id:number,page:number):void {
+    this.receiptListRequest?.unsubscribe();
+    this.loadingReceipts.set(true);
+    this.receiptListRequest=this.http.get<Page<Receipt>>('/api/purchases/'+id+'/receipts',this.query(page))
+      .pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.loadingReceipts.set(false)))
+      .subscribe({
+        next: data => {this.receipts.set(data.content);this.receiptPage.set(page);this.receiptPages.set(data.totalPages);},
+        error: err => this.error.set(this.message(err,'Could not load supplier receipts.'))
+      });
+  }
+
+  startReceipt():void {
+    if(this.busy()) return;
+    this.confirmation.set(null);
+    this.returnEditor.set(false);
+    this.receiptReference='';
+    this.receiptQuantities={};
+    this.error.set('');
+    this.notice.set('');
+    this.receiptEditor.set(true);
+  }
+
+  saveReceipt(data:OrderDetail):void {
+    if(this.busy() || !this.receiptReference.trim()) return;
+    const lines=data.lines.flatMap(row => {
+      const quantity=this.receiptQuantities[row.productId];
+      return quantity ? [{productId:row.productId,quantity}] : [];
+    });
+    if(!lines.length || lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1 ||
+      line.quantity > (data.lines.find(row=>row.productId===line.productId)?.remainingQuantity ?? 0))) {
+      this.error.set('Enter a whole number within the remaining quantity for at least one product.');
+      return;
+    }
+    this.write<Receipt>('/api/purchases/'+data.order.id+'/receipts',{reference:this.receiptReference,lines},receipt=>{
+      this.receiptEditor.set(false);
+      this.notice.set('Receipt '+receipt.reference+' recorded. Stock was added to '+data.order.warehouse+'.');
+      this.loadOrder(data.order.id);
+      this.loadOrders();
+    },'Could not record receipt. Check remaining units, the receipt reference, and whether all selected products are eligible.');
   }
 
   readReturns(id: number, page: number): void {
@@ -236,6 +296,7 @@ export class PurchasesComponent implements OnInit {
 
   startReturn(): void {
     if (this.busy()) return;
+    this.receiptEditor.set(false);
     this.returnReference = '';
     this.returnReason = '';
     this.returnQuantities = {};
@@ -273,7 +334,7 @@ export class PurchasesComponent implements OnInit {
     if (!request || this.busy()) return;
     this.write<OrderDetail>('/api/purchases/' + request.id + '/' + request.action, {}, result => {
       this.detail.set(result);
-      if (result.order.status === 'RECEIVED') this.readReturns(result.order.id, 0);
+      if (this.hasReceived(result)) { this.readReceipts(result.order.id,0); this.readReturns(result.order.id,0); }
       this.confirmation.set(null);
       this.notice.set(request.action === 'receive'
         ? result.order.reference + ' received. Stock was added to ' + result.order.warehouse + '.'

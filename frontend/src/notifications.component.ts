@@ -4,8 +4,8 @@ import {MatButtonModule} from '@angular/material/button';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 
 type Alert = {
-  key: string; type: 'LOW_STOCK' | 'OVERDUE_TASK' | 'OVERDUE_INVOICE';
-  severity: 'critical' | 'warning'; title: string; detail: string;
+  key: string; type: 'LOW_STOCK' | 'OVERDUE_TASK' | 'OVERDUE_INVOICE' | 'TASK_DUE' | 'LEAD_FOLLOWUP' | 'NEW_CUSTOMER' | 'NEW_ORDER';
+  severity: 'critical' | 'warning' | 'info'; title: string; detail: string;
   dueDate?: string; read: boolean;
 };
 type Inbox = {alerts: Alert[]; unreadInPreview: number; previewLimitPerSource: number};
@@ -54,8 +54,8 @@ type Inbox = {alerts: Alert[]; unreadInPreview: number; previewLimitPerSource: n
               } @else {<small>Read</small>}
             </li>
           }
-        </ul>} @else {<p>No current stock, overdue task, or overdue invoice alerts.</p>}
-        <p class="foot">Shows up to {{current.previewLimitPerSource}} active alerts per category. Read status is personal to your account.</p>
+        </ul>} @else {<p>No current stock, task, lead, order, customer, or invoice alerts.</p>}
+        <p class="foot">Shows up to {{current.previewLimitPerSource}} active alerts per category. Read status is personal to your account. Reminders appear here only; no external messages are sent.</p>
       }
     </section>
   `
@@ -67,7 +67,7 @@ export class NotificationsComponent {
   readonly error=signal('');
   readonly status=signal('');
   readonly saving=signal('');
-  readonly label = {LOW_STOCK:'Inventory',OVERDUE_TASK:'Task',OVERDUE_INVOICE:'Invoice'};
+  readonly label = {LOW_STOCK:'Inventory',OVERDUE_TASK:'Task',OVERDUE_INVOICE:'Invoice',TASK_DUE:'Task reminder',LEAD_FOLLOWUP:'Lead follow-up',NEW_CUSTOMER:'Customer',NEW_ORDER:'Sales pipeline'};
   private readonly http=inject(HttpClient);
   private readonly destroyRef=inject(DestroyRef);
 

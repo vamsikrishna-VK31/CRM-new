@@ -3,6 +3,10 @@ package com.crmnew.orders;
 import com.crmnew.catalog.*;
 import com.crmnew.contacts.*;
 import com.crmnew.sales.*;
+import com.crmnew.invoices.*;
+import com.crmnew.salesreturns.SalesReturnService;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -17,7 +21,8 @@ import static com.crmnew.orders.SalesOrder.State;
 import static com.crmnew.orders.SalesOrderService.Action;
 
 @DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=create-drop", "spring.flyway.enabled=false"})
-@Import({SalesOrderService.class, SaleService.class, CatalogService.class})
+@Import({SalesOrderService.class, SaleService.class, CatalogService.class, InvoiceService.class, SalesReturnService.class})
+@ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class SalesOrderWorkflowTest {
     @Autowired SalesOrderService service;
@@ -26,6 +31,9 @@ class SalesOrderWorkflowTest {
     @Autowired ContactRepository contacts;
     @Autowired SaleRepository sales;
     @Autowired StockMovementRepository moves;
+    @Autowired InvoiceService invoiceService;
+    @Autowired SalesReturnService returns;
+    @Autowired QuoteRevisionRepository revisions;
 
     @Test
     void locksTransitionsAndRollsBackEveryPostedLineWhenLaterStockIsMissing() {
@@ -94,8 +102,82 @@ class SalesOrderWorkflowTest {
         assertThat(service.list(0, 25).totalElements()).isEqualTo(before);
     }
 
+    @Test
+    void revisionsPreserveOldQuoteAndBlockStaleEditsOrApproval() {
+        var f=fixture();
+        var original=quote(f);
+        long id=original.order().id();
+        var update=new SalesOrderService.ReviseRequest(original.order().version(),f.customer.id,f.warehouse,
+                List.of(new SalesOrderService.Items(f.second.id,2,new BigDecimal("25.00"))));
+        var revised=service.revise(id,update,"editor");
+        assertThat(revised.order().revisionNumber()).isEqualTo(2);
+        assertThat(revised.order().version()).isGreaterThan(original.order().version());
+        assertThat(revised.lines()).hasSize(1);
+        assertThat(revised.order().total()).isEqualByComparingTo("275.00");
+        assertThat(revised.lines().getFirst().discount()).isEqualByComparingTo("25.00");
+        assertThatThrownBy(()->service.revise(id,update,"stale editor")).isInstanceOfSatisfying(ResponseStatusException.class,
+                e->assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(()->service.approve(id,new SalesOrderService.ApprovalRequest(original.order().version()),"reviewer"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(409));
+        var history=service.revisionHistory(id,0,10);
+        assertThat(history.content()).extracting(SalesOrderService.RevisionView::revisionNumber).containsExactly(2,1);
+        assertThat(history.content().getLast().snapshot().order().total()).isEqualByComparingTo("650.00");
+        assertThat(history.content().getLast().snapshot().lines()).hasSize(2);
+        assertThat(history.content().getFirst().recordedBy()).isEqualTo("editor");
+        var approved=service.approve(id,new SalesOrderService.ApprovalRequest(revised.order().version()),"reviewer");
+        assertThat(approved.order().state()).isEqualTo(State.APPROVED);
+        var afterApproval=new SalesOrderService.ReviseRequest(approved.order().version(),f.customer.id,f.warehouse,
+                List.of(new SalesOrderService.Items(f.second.id,1)));
+        assertThatThrownBy(()->service.revise(id,afterApproval,"editor")).isInstanceOfSatisfying(ResponseStatusException.class,
+                e->assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThat(service.revisionHistory(id,0,10).content()).hasSize(2);
+    }
+
+    @Test
+    void lineDiscountFlowsToPostedTaxInvoiceAndExactReturnCredit() {
+        var f=fixture();
+        var p=products.findById(f.first.id).orElseThrow();
+        p.taxRate=new BigDecimal("18.00");products.saveAndFlush(p);
+        stock(p,f.warehouse,3);
+        var quote=service.quote(new SalesOrderService.QuoteRequest(f.customer.id,f.warehouse,
+                List.of(new SalesOrderService.Items(p.id,3,new BigDecimal("10.00")))),"editor");
+        long id=quote.order().id();
+        assertThat(quote.order().subtotal()).isEqualByComparingTo("290.00");
+        assertThat(quote.order().tax()).isEqualByComparingTo("52.20");
+        ordered(id);
+        var delivery=service.transition(id,Action.DELIVER,"editor");
+        long postedId=delivery.lines().getFirst().postedSaleId();
+        var posted=sales.findById(postedId).orElseThrow();
+        assertThat(posted.unitPrice).isEqualByComparingTo("100.00");
+        assertThat(posted.discount).isEqualByComparingTo("10.00");
+        assertThat(posted.subtotal).isEqualByComparingTo("290.00");
+        var invoice=invoiceService.issue(new InvoiceService.IssueRequest(postedId,null),"accountant");
+        assertThat(invoice.total()).isEqualByComparingTo("342.20");
+        var firstReturn=returns.post(new SalesReturnService.PostReturn(postedId,1,UUID.randomUUID().toString(),"Goods received"),"accountant");
+        assertThat(firstReturn.subtotal()).isEqualByComparingTo("96.67");
+        assertThat(firstReturn.tax()).isEqualByComparingTo("17.40");
+        var lastReturn=returns.post(new SalesReturnService.PostReturn(postedId,2,UUID.randomUUID().toString(),"Goods received"),"accountant");
+        assertThat(firstReturn.total().add(lastReturn.total())).isEqualByComparingTo(posted.total);
+        assertThat(invoiceService.get(invoice.id()).outstanding()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(moves.balance(p.id,f.warehouse)).isEqualTo(3);
+    }
+
+    @Test
+    void rejectsDiscountAboveGrossOrUnsupportedPrecisionWithoutLosingExistingRevision() {
+        var f=fixture();
+        var original=quote(f);
+        for(String unsupported:List.of("100.01","0.001")){
+            var bad=new SalesOrderService.ReviseRequest(original.order().version(),f.customer.id,f.warehouse,
+                    List.of(new SalesOrderService.Items(f.first.id,1,new BigDecimal(unsupported))));
+            assertThatThrownBy(()->service.revise(original.order().id(),bad,"test")).isInstanceOfSatisfying(ResponseStatusException.class,
+                    e->assertThat(e.getStatusCode().value()).isEqualTo(400));
+        }
+        assertThat(service.get(original.order().id()).order().version()).isEqualTo(original.order().version());
+        assertThat(service.revisionHistory(original.order().id(),0,10).content()).hasSize(1);
+    }
+
     private void ordered(long id) {
-        assertThat(service.transition(id, Action.APPROVE, "test").order().state()).isEqualTo(State.APPROVED);
+        assertThat(service.approve(id, new SalesOrderService.ApprovalRequest(service.get(id).order().version()), "test").order().state()).isEqualTo(State.APPROVED);
         assertThat(service.transition(id, Action.ORDER, "test").order().state()).isEqualTo(State.ORDERED);
     }
 

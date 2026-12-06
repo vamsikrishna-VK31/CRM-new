@@ -252,3 +252,4 @@ h1,h2,p{margin:0}h1{font-size:clamp(1.55rem,3vw,2.15rem);font-weight:750;letter-
 .session-restore-card{display:flex;align-items:center;gap:12px;padding:18px;border:1px solid #ccd9ef;border-radius:14px;background:#fff;box-shadow:0 10px 24px #16315b0c}
 .session-restore.dark-login .session-restore-card{border-color:#314460;background:#17233a}
 .session-restore-card p{color:#526585;font-size:.82rem}.session-restore.dark-login .session-restore-card p{color:#aabbd8}
+.catalog-applied-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;color:var(--muted);font-size:.77rem}

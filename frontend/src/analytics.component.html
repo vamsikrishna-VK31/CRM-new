@@ -34,6 +34,19 @@
      <li><strong>Posted sales</strong> {{view.previous.postedSales | number}} → {{view.totals.postedSales | number}}</li>
     </ul>
    </article>
+   <article class="panel analytics-health">
+    <span class="eyebrow">BUSINESS HEALTH</span>
+    <h2>@if(view.health.score===null){Composite score unavailable}@else{Score: {{view.health.score | number:'1.0-0'}} / 100}</h2>
+    <p>{{view.health.reason}} These measures are operational indicators, not credit or financial advice.</p>
+    <dl class="analytics-health-factors">
+      @for(factor of view.health.factors;track factor.label){
+        <div><dt>{{factor.label}}</dt><dd>
+          @if(factor.value===null){<strong>Unavailable</strong>}@else{<strong>{{factor.value | number:'1.0-1'}}{{factor.unit==='%'?'%':' '+factor.unit}}</strong>}
+          <small>{{factor.reason || factor.method}}</small>
+        </dd></div>
+      }
+    </dl>
+   </article>
   }
   <div class="analytics-charts">
    <article class="panel analytics-chart">
@@ -61,18 +74,19 @@
    </article>
   </div>
   <article class="panel analytics-dimensions">
-   <div class="table-toolbar analytics-flex"><div><h2>Profitability by {{dimension()==='products'?'product':'customer'}}</h2>
-     <p class="muted">Up to 12 ranked by gross profit. Operating expenses are not allocated to these records.</p></div>
+   <div class="table-toolbar analytics-flex"><div><h2>Profitability by {{dimensionLabel()}}</h2>
+     <p class="muted">Up to 12 ranked by gross profit. Operating expenses are not allocated to these records. @if(dimension()==='categories'){Groups use current catalog categories, not historical categories.}</p></div>
     <div class="analytics-options" role="group" aria-label="Profitability dimension">
      <button type="button" mat-stroked-button [attr.aria-pressed]="dimension()==='products'" (click)="dimension.set('products')">Products</button>
+     <button type="button" mat-stroked-button [attr.aria-pressed]="dimension()==='categories'" (click)="dimension.set('categories')">Categories</button>
      <button type="button" mat-stroked-button [attr.aria-pressed]="dimension()==='customers'" (click)="dimension.set('customers')">Customers</button>
     </div>
    </div>
    @if(rows().length){
     <div class="table-scroll" tabindex="0" [attr.aria-label]="'Profitability by ' + dimension()">
      <table><caption class="analytics-visually-hidden">Profitability by {{dimension()}}</caption><thead><tr>
-      <th scope="col">{{dimension()==='products'?'Product':'Customer'}}</th><th scope="col">Net sales</th><th scope="col">Net cost</th><th scope="col">Gross profit</th><th scope="col">Gross margin</th>
-     </tr></thead><tbody>@for(row of rows();track row.id){<tr>
+      <th scope="col">{{dimensionLabel().charAt(0).toUpperCase()+dimensionLabel().slice(1)}}</th><th scope="col">Net sales</th><th scope="col">Net cost</th><th scope="col">Gross profit</th><th scope="col">Gross margin</th>
+     </tr></thead><tbody>@for(row of rows();track row.id ?? row.key){<tr>
       <td><strong>{{row.label}}</strong>@if(row.code){<small class="analytics-row-detail">{{row.code}}</small>}</td>
       <td>{{row.netSales | currency:'INR'}}</td><td>{{row.netCost | currency:'INR'}}</td><td>{{row.grossProfit | currency:'INR'}}</td>
       <td>@if(row.grossMarginPct===null){<span aria-label="Not available">—</span>}@else{ {{row.grossMarginPct | number:'1.0-1'}}% }</td>

@@ -9,13 +9,15 @@ import {DashboardChart} from './dashboard-chart';
 type Totals={netSales:number;netCost:number;grossProfit:number;bookedExpenses:number;operatingProfit:number;
  recordedReceipts:number;grossMarginPct:number|null;postedSales:number};
 type Point={date:string;netSales:number;grossProfit:number;operatingProfit:number;recordedReceipts:number;bookedExpenses:number};
-type Dimension={id:number;label:string;code:string|null;netSales:number;netCost:number;grossProfit:number;grossMarginPct:number|null};
+type Dimension={id?:number;key?:string;label:string;code?:string|null;netSales:number;netCost:number;grossProfit:number;grossMarginPct:number|null};
 type Period={from:string;through:string};
 type Forecast={month:string;sample:{month:string;netSales:number;operatingProfit:number;postedSales:number}[];netSales:number|null;
  operatingProfit:number|null;method:string;reason:string|null};
+type HealthFactor={label:string;value:number|null;unit:string;method:string;reason:string|null};
+type BusinessHealth={score:number|null;reason:string;factors:HealthFactor[]};
 type Overview={days:number;period:Period;previousPeriod:Period;totals:Totals;previous:Totals;trend:Point[];products:Dimension[];
- customers:Dimension[];forecast:Forecast};
-type Dim='products'|'customers';
+ customers:Dimension[];categories:Dimension[];forecast:Forecast;health:BusinessHealth};
+type Dim='products'|'customers'|'categories';
 type Days=7|30|90;
 
 @Component({
@@ -46,6 +48,7 @@ export class AnalyticsComponent implements OnInit{
   {name:'Gross profit',data:this.data().map(p=>p.grossProfit)},
   {name:'Operating profit',data:this.data().map(p=>p.operatingProfit)},
  ]);
+ readonly dimensionLabel=computed(()=>({products:'product',customers:'customer',categories:'category'})[this.dimension()]);
  readonly rows=computed(()=>this.overview()?.[this.dimension()]??[]);
  readonly revenueChange=computed(()=>{
   const view=this.overview();

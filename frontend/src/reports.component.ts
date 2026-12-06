@@ -6,7 +6,7 @@ import {MatButtonModule} from '@angular/material/button';
 import {finalize, Subscription} from 'rxjs';
 
 type Format = 'csv' | 'xlsx' | 'pdf';
-type Kind = 'sales' | 'inventory' | 'profit' | 'customers' | 'payments' | 'expenses' | 'employees';
+type Kind = 'sales' | 'invoices' | 'inventory' | 'profit' | 'customers' | 'payments' | 'expenses' | 'employees';
 type ReportColumn = { label: string; type: string };
 type ReportView = {
   name: string; note: string; columns: ReportColumn[]; rows: (string | number | boolean | null)[][];
@@ -72,7 +72,7 @@ type ReportView = {
                       @else if(col.type === 'currency'){ {{asNumeric(row[i]) | currency:'INR':'symbol':'1.2-2'}} }
                       @else if(col.type === 'number'){ {{asNumeric(row[i]) | number}} }
                       @else if(col.type === 'percent'){ {{asNumeric(row[i]) | number:'1.0-2'}}% }
-                      @else if(col.type === 'instant'){ {{asText(row[i]) | date:'dd MMM yyyy, HH:mm':'+0530'}} }
+                      @else if(col.type === 'instant'){ {{asText(row[i]) | date:'dd MMM yyyy, HH:mm:ss':'+0530'}} }
                       @else if(row[i] === true){ Yes }
                       @else if(row[i] === false){ No }
                       @else { {{row[i]}} }
@@ -108,7 +108,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
   readonly exportNotice = signal('');
   readonly formats: Format[] = ['csv','xlsx','pdf'];
   private readonly baseOptions: {kind: Kind; label: string}[] = [
-    {kind:'sales',label:'Sales'}, {kind:'inventory',label:'Inventory'},
+    {kind:'sales',label:'Sales'}, {kind:'invoices',label:'Invoices'}, {kind:'inventory',label:'Inventory'},
     {kind:'profit',label:'Product profitability'}, {kind:'customers',label:'Customers'},
     {kind:'payments',label:'Payments'}, {kind:'expenses',label:'Expenses'},
   ];
