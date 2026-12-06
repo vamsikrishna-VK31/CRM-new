@@ -53,7 +53,11 @@
               <td><button mat-button type="button" [disabled]="downloading() !== null"
                   [attr.aria-label]="'Download PDF for ' + invoice.number" (click)="download(invoice)">
                 {{ downloading() === invoice.id ? 'Downloading…' : 'Download PDF' }}
-              </button></td>
+              </button>
+              @if (canPay && invoice.outstanding > 0) {
+                <button mat-button type="button" [attr.aria-label]="'Record cash for ' + invoice.number" (click)="openCash(invoice)">Record cash</button>
+              }
+              </td>
             </tr>
           }
         </tbody>
@@ -115,6 +119,42 @@
           <button mat-flat-button type="submit" [disabled]="saving() || invoiceForm.invalid">
             {{ saving() ? 'Issuing…' : 'Issue invoice' }}
           </button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+
+@if (cashInvoice(); as invoice) {
+  <div class="modal-backdrop">
+    <section class="panel modal invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-cash-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closeCash()">
+      <h2 id="invoice-cash-title">Record cash for {{ invoice.number }}</h2>
+      <p>Record cash already received. This does not charge the customer.</p>
+      <form (ngSubmit)="recordCash()" #cashForm="ngForm">
+        <div class="fields">
+          <label>Posted sale
+            <select name="cashSale" [(ngModel)]="cashSaleId" required [disabled]="cashSaving()">
+              <option [ngValue]="null">Select an unpaid sale</option>
+              @for (line of invoice.lines; track line.saleId) {
+                @if (line.outstanding > 0) {
+                  <option [ngValue]="line.saleId">{{ line.saleReference }} · {{ line.outstanding | currency:'INR' }} due</option>
+                }
+              }
+            </select>
+          </label>
+          <label>Cash received (INR)
+            <input cdkFocusInitial type="number" name="cashAmount" [(ngModel)]="cashAmount"
+                   min="0.01" [max]="cashLimit()" step="0.01" required [disabled]="cashSaving()">
+          </label>
+          <label>Unique receipt reference
+            <input name="cashReference" [(ngModel)]="cashReference" maxlength="80" required [disabled]="cashSaving()">
+          </label>
+        </div>
+        @if (cashError()) { <p class="error alert" role="alert">{{ cashError() }}</p> }
+        <div class="form-actions">
+          <button mat-button type="button" [disabled]="cashSaving()" (click)="closeCash()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="cashSaving() || cashForm.invalid">Record cash payment</button>
         </div>
       </form>
     </section>

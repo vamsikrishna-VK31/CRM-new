@@ -58,6 +58,8 @@ class InvoiceServiceTest {
         assertThat(consolidated.tax()).isEqualByComparingTo("36.00");
         assertThat(consolidated.paid()).isEqualByComparingTo("65.00");
         assertThat(consolidated.outstanding()).isEqualByComparingTo("171.00");
+        assertThat(consolidated.lines().get(0).outstanding()).isEqualByComparingTo("93.00");
+        assertThat(consolidated.lines().get(1).outstanding()).isEqualByComparingTo("78.00");
         assertThat(invoices.countOutstanding()).isEqualTo(1);
         assertThat(service.get(consolidated.id())).isEqualTo(consolidated);
         assertThatThrownBy(()->service.issue(new InvoiceService.IssueRequest(second.id,null),"accountant"))

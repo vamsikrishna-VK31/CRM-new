@@ -41,11 +41,12 @@ This checklist describes the combined implementation. It is not an assertion of 
 
 ## Still blocked or outside this scope
 
+New customer receipts are cash-only. External bank/payment providers and email/SMS delivery are
+excluded for this deployment, not outstanding release blockers. Existing transaction history remains intact.
+
 | Capability | Required before sign-off |
 | --- | --- |
 | Indian statutory GST invoices / IRN and tax credit notes | Legal entity and approved tax/numbering rules, authorized IRP or service provider sandbox, and statutory reconciliation/approval. Internal invoice PDFs do not satisfy this. |
-| Automatic bank feeds and gateway actions | Selected providers, written direction on allowed account scopes and approval controls, authorized test credentials, reproducible sandbox transactions and reconciliation. Manual ledger recording is not execution. |
-| External email/SMS notifications and retries | Approved provider, verified recipient enrollment, suppression and retention policy, authorized sandbox and delivery/failure tests. Only in-app notification is enabled. |
 | Organization login / SSO | Selected identity provider, issuer/client registration and redirect configuration, account linking and deprovisioning rules, tenant-isolation decision, and staged identity tests. |
 | Cost-layer valuation, supplier AP tax balances, and full cash-flow ledger | Approved accounting basis and opening balances, handling of layer corrections and refunds, bookkeeping treatment for withholding/tax and settlement reversals, and accountant reconciliation. |
 | Historical/forecast acceptance | Additional retained history and validation against actual demand/results by the business. |

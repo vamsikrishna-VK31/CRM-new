@@ -95,6 +95,13 @@ def main():
         "lines": [{"productId": product, "quantity": 1}]}, expected=201)["order"]
     ref = "View " + quote["reference"]
     api.bearer = admin
+    api.request("/inventory/movements", {"productId": product, "warehouse": "MAIN", "direction": "IN",
+        "quantity": 2, "reference": "CASH-SMOKE-STOCK"}, expected=201)
+    sale = api.request("/sales", {"customerId": cust, "productId": product, "warehouse": "MAIN",
+        "quantity": 1, "reference": "CASH-SMOKE-SALE"}, expected=201)["id"]
+    invoice = api.request("/invoices", {"saleId": sale}, expected=201)
+    api.request(f"/sales/{sale}/payments", {"reference": "CASH-SMOKE-RECEIPT", "amount": 40,
+        "method": "UPI"}, expected=400)
 
     with sync_playwright() as p:
         opts = {"headless": True}
@@ -156,6 +163,25 @@ def main():
         last.get_by_role("button", name="Close", exact=True).click()
         last.get_by_role("link", name="Business Intelligence", exact=True).click()
         expect(last.get_by_role("heading", name="Recorded cash movement", exact=True)).to_be_visible()
+        last.get_by_role("link", name="Invoices", exact=True).click()
+        cash = last.get_by_role("button", name="Record cash for " + invoice["number"], exact=True)
+        cash.click()
+        dialog = last.get_by_role("dialog", name="Record cash for " + invoice["number"], exact=True)
+        expect(dialog.get_by_label("Cash received (INR)", exact=True)).to_be_focused()
+        dialog.get_by_label("Cash received (INR)", exact=True).fill("119")
+        dialog.get_by_label("Unique receipt reference", exact=True).fill("CASH-SMOKE-RECEIPT")
+        submit = dialog.get_by_role("button", name="Record cash payment", exact=True)
+        expect(submit).to_be_disabled()
+        dialog.get_by_label("Cash received (INR)", exact=True).fill("40")
+        submit.click()
+        expect(last.get_by_text("Cash payment recorded for " + invoice["number"] + ".", exact=True)).to_be_visible()
+        assert api.request("/invoices/" + str(invoice["id"]))["outstanding"] == 78
+        cash.click()
+        dialog.get_by_label("Cash received (INR)", exact=True).fill("78")
+        dialog.get_by_label("Unique receipt reference", exact=True).fill("CASH-SMOKE-FINAL")
+        submit.click()
+        expect(cash).to_have_count(0)
+        assert api.request("/invoices/" + str(invoice["id"]))["status"] == "PAID"
 
         first.get_by_role("button", name="Close", exact=True).click()
         first.get_by_role("link", name="Account security", exact=True).click()
@@ -198,7 +224,7 @@ def main():
             assert api.request("/admin/payment-sandbox")["runs"]
         assert not errors, errors
         browser.close()
-    print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quote reviews, analytics, MFA, and workspace reload.")
+    print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quote reviews, analytics, cash billing, MFA, and workspace reload.")
 
 
 if __name__ == "__main__":

@@ -52,6 +52,9 @@ class RelationshipIntegrationTest {
                 "reference","REL-IN","direction","IN"), 201);
         long sold = postRecord(bearer, "/api/sales", Map.of("reference","REL-SALE","customerId",customer,
                 "productId",product,"warehouse","MAIN","quantity",2),201).get("id").asLong();
+        for(String method: java.util.List.of("BANK_TRANSFER","UPI","CREDIT_CARD")){
+            postRecord(bearer, "/api/sales/"+sold+"/payments", Map.of("reference","REL-PAY","amount",40,"method",method), 400);
+        }
         postRecord(bearer, "/api/sales/"+sold+"/payments", Map.of("reference","REL-PAY","amount",40,"method","CASH"), 201);
         postRecord(bearer, "/api/sales", Map.of("reference","REL-OTHER","customerId",other.get("id").asLong(),
                 "productId",product,"warehouse","MAIN","quantity",1),201);

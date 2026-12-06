@@ -37,7 +37,7 @@ def run(mode, port):
                        "quantity": 1, "reference": "RESTORE-SALE"}, 201)["id"]
         request("/invoices", {"saleId": sale}, 201)
         request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
-                "method": "BANK_TRANSFER"}, 201)
+                "method": "CASH"}, 201)
         request("/admin/notification-sandbox", {"requestId": "8af527d3-dfe8-4278-956a-c5567d481fbd",
                 "channel": "SMS", "scenario": "SUPPRESS"})
         request("/admin/payment-sandbox", {"requestId": "68db5489-b395-4f15-a7a2-0c1b96b79161",

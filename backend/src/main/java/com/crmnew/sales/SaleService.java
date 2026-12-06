@@ -88,6 +88,7 @@ public class SaleService {
  return new TrackedPosting(s,List.of());
  }
  @Transactional public Payment pay(long id,PaymentInput i,String actor){
+ if(i.method()!=Payment.Method.CASH)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"New customer payments must be recorded as cash.");
  Sale s=sales.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
  if(i.amount()==null||i.amount().signum()<=0||i.amount().scale()>2||i.amount().compareTo(s.total.subtract(s.paid).subtract(s.credited))>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Invalid payment or exceeds outstanding balance");
  Payment p=new Payment();p.reference=i.reference().trim();p.saleId=id;p.amount=money(i.amount());p.method=i.method();p.recordedAt=Instant.now();p.recordedBy=actor;

@@ -30,7 +30,7 @@ public class InvoiceService {
     public record ConsolidatedRequest(@NotNull @Size(min=2,max=30) List<@NotNull @Positive Long> saleIds, LocalDate dueDate) {}
     public enum Status { OPEN, PART_PAID, PAID, CREDITED }
     public record InvoiceItem(long saleId,String saleReference,long productId,long quantity,
-                              BigDecimal subtotal,BigDecimal tax,BigDecimal total) {}
+                              BigDecimal subtotal,BigDecimal tax,BigDecimal total,BigDecimal outstanding) {}
     public record InvoiceView(long id, String number, long saleId, String saleReference, long customerId,
                               LocalDate issuedDate, LocalDate dueDate, BigDecimal subtotal, BigDecimal tax,
                               BigDecimal total, BigDecimal paid, BigDecimal credited, BigDecimal outstanding, Status status,
@@ -138,7 +138,11 @@ public class InvoiceService {
         return new InvoiceView(invoice.id,invoice.number,invoice.saleId,invoice.saleReference,invoice.customerId,
                 invoice.issuedDate,invoice.dueDate,invoice.subtotal,invoice.tax,invoice.total,paid,credited,remaining,
                 status,remaining.signum()>0&&invoice.dueDate.isBefore(today),
-                items.stream().map(l->new InvoiceItem(l.saleId,l.saleReference,l.productId,l.quantity,l.subtotal,l.tax,l.total)).toList());
+                items.stream().map(l->{
+                    var sale=sales.get(l.saleId);
+                    return new InvoiceItem(l.saleId,l.saleReference,l.productId,l.quantity,l.subtotal,l.tax,l.total,
+                            l.total.subtract(sale.paid).subtract(sale.credited));
+                }).toList());
     }
 
     private static ResponseStatusException failure(HttpStatus status,String message){

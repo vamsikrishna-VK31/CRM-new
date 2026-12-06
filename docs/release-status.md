@@ -25,6 +25,15 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Administration | Persistent role-scoped accounts, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, persisted revocation, one-time administrator-assisted password recovery, optional authenticator MFA, and restrict-only controls for sensitive role actions. |
 | Deployment foundations | Lockfile and CI test/build, local Compose example, PostgreSQL Flyway schema and indexes, a PostgreSQL migration-validation CI job, private app health probes, and a [production runbook](production-runbook.md). |
 
+## Customer cash billing
+
+Record cash already received directly from an issued invoice or the Sales and Payments views. On a
+consolidated bill, pick the unpaid posted sale the cash is for. The posted sale's balance caps the
+entry; payment history and invoice status refresh after recording. New customer payment records
+accept cash only. Earlier payment methods and amounts remain visible and unchanged in history.
+This flow does not take money or send email or SMS. External email, SMS, and banking are outside the
+current deployment scope. The optional historic sandbox and reconciliation code are not live integrations.
+
 ## Remaining work and external boundaries
 
 See the [combined release acceptance checklist](next-release-acceptance.md) for exactly what is

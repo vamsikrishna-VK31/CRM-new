@@ -13,7 +13,7 @@ type Invoice = {
   id: number; number: string; saleId: number; saleReference: string; customerId: number;
   issuedDate: string; dueDate: string; subtotal: number; tax: number; total: number;
   paid: number; credited: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
-  lines: {saleId:number; saleReference:string; productId:number; quantity:number; total:number}[];
+  lines: {saleId:number; saleReference:string; productId:number; quantity:number; total:number; outstanding:number}[];
 };
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type SaleChoice = { id: number; reference: string; total: number; paid: number };
@@ -29,6 +29,14 @@ export class InvoicesComponent implements OnChanges {
   @Input({ required: true }) token = '';
   @Input() canIssue = true;
   @Input() canRefund = false;
+  @Input() canPay = false;
+  readonly cashInvoice = signal<Invoice | null>(null);
+  readonly cashSaving = signal(false);
+  readonly cashError = signal('');
+  cashSaleId: number | null = null;
+  cashAmount: number | null = null;
+  cashReference = '';
+
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
@@ -125,6 +133,48 @@ export class InvoicesComponent implements OnChanges {
           this.load();
         },
         error: error => this.issueError.set(this.errorMessage(error, 'Unable to issue the invoice. Refresh the invoice list before retrying.'))
+      });
+  }
+
+  openCash(invoice: Invoice): void {
+    if (!this.canPay || this.cashSaving() || invoice.outstanding <= 0) return;
+    const open = invoice.lines.filter(line => line.outstanding > 0);
+    this.cashSaleId = open.length === 1 ? open[0].saleId : null;
+    this.cashAmount = null;
+    this.cashReference = '';
+    this.cashError.set('');
+    this.success.set('');
+    this.cashInvoice.set(invoice);
+  }
+
+  closeCash(): void {
+    if (!this.cashSaving()) this.cashInvoice.set(null);
+  }
+
+  cashLimit(): number {
+    return this.cashInvoice()?.lines.find(line => line.saleId === this.cashSaleId)?.outstanding ?? 0;
+  }
+
+  recordCash(): void {
+    const invoice = this.cashInvoice();
+    if (!invoice || !this.canPay || this.cashSaving()) return;
+    const sale = this.cashSaleId, amount = this.cashAmount, reference = this.cashReference.trim();
+    if (sale === null || amount === null || !Number.isFinite(amount) || amount <= 0 ||
+        amount > this.cashLimit() || !reference || reference.length > 80) {
+      this.cashError.set('Choose an unpaid sale and enter cash received within its outstanding balance.');
+      return;
+    }
+    this.cashSaving.set(true);
+    this.cashError.set('');
+    this.http.post('/api/sales/' + sale + '/payments', {reference, amount, method: 'CASH'}, {headers: this.headers()})
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.cashSaving.set(false))).subscribe({
+        next: () => {
+          this.cashInvoice.set(null);
+          this.success.set('Cash payment recorded for ' + invoice.number + '.');
+          this.load();
+        },
+        error: error => this.cashError.set(this.errorMessage(error,
+          'Could not verify the receipt. Check payment history before retrying.'))
       });
   }
 
