@@ -11,7 +11,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Workspace UI | Responsive premium light/dark shell, persistent preferences, module links with browser navigation, role-aware affordances, accessible focus management and dashboard chart table fallback. |
 | Leads and tasks | Existing directory retained; bounded Kanban, versioned stage changes, one-time linked lead conversion, purchase/payment history, manually recorded communications, contact tags and per-user saved views; follow-up tasks with overdue filtering, completion and reopening. |
 | Inventory and purchasing | Existing product and ledger writes retained; batched catalog balances, warehouse registry and real stock balances, vendor directory, multi-line purchase orders with partial, retry-safe linked receipts, receipt history, and returns against quantities received. Opt-in lot and serial records use the same stock ledger. Purchase receipt intake accepts explicit registered allocations at an active registered warehouse; order delivery issues selected in-stock identities and preserves movement references. Physical counts cover untracked goods. Supplier and customer returns keep links to the actual inbound and outbound stock movements. Direct tracked sales fail closed rather than bypass allocation; exact barcode/SKU lookup accepts scanner-entered text. |
-| Sales pipeline | Multi-line quotations with immutable revisions and line discounts, approval pinned to the reviewed revision, order, cancellation before delivery and atomic delivery. Posted discounts flow through sales, invoices and credits; the current invoicing model remains one invoice per posted sale line. |
+| Sales pipeline | Multi-line quotations with immutable revisions and line discounts, approval pinned to the reviewed revision, order, cancellation before delivery, full delivery, and retry-safe partial shipments with per-shipment sale IDs. Posted discounts flow through sales, invoices and credits; the current invoicing model remains one invoice per posted sale line. |
 | Sales credits and collections | Eligible sales can be returned to their original warehouse with an immutable internal credit against the uncollected balance. Tracked customer returns require their original delivery lots or serials; expired lots and mismatched serial histories cannot be restocked. Memo amounts reduce invoice and customer balances without changing booked cash. Collections has aging and assigned internal follow-ups. No payment execution, paid-money refunds or statutory credit notes. |
 | Invoices | One numbered invoice per posted sale, immutable totals and derived paid/outstanding status based on the existing payment ledger, plus an internal invoice-summary PDF. Invoice report shows original totals, credits, recorded receipts and current outstanding. No statutory e-invoicing. |
 | Business intelligence | Net sales and original COGS adjusted by dated credits, product, customer and current-category profitability, matched comparisons, receipts vs booked expenses. A simple three-closed-month projection is shown only with sufficient recorded history and is not a prediction guarantee. Business health shows measured growth, gross margin and due-invoice collections, but no unsupported composite score. |
@@ -27,7 +27,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 
 ## Remaining feature work
 
-- Configurable approval thresholds and separation of duties, paid-money refunds and partial delivery.
+- Configurable approval thresholds and separation of duties, paid-money refunds and cancellation of the undelivered remainder after a shipment.
 - Statutory GST/e-invoices and tax credit notes, multi-line consolidated invoices, automated bank feeds, reconciliation corrections and gateway integrations.
 - Supplier invoices, tax/withholding, multi-order settlements, reconciliation and actual bank integration.
 - Damaged and expired customer-return dispositions (including quarantine), direct tracked sales, manual-movement expiry policy, mobile camera scanning, tracked cycle counts and cost-layer valuation.
@@ -41,6 +41,11 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
   The old bulk-receive endpoint is still available for untracked goods, and rejects tracked lines.
   Order delivery requires the exact lot or serial quantities from the order warehouse and keeps the
   per-identity stock movement links; expired lots cannot be selected for order delivery.
+- Order Pipeline > Record shipment posts only the selected units. Each shipment has an exact-retry
+  reference, its own posted sale IDs, and original movement links for tracked items. The approved
+  quote's total discount and tax are split cumulatively, preserving the exact quote totals once
+  fully delivered. Previously delivered orders still use their original sale IDs.
+  An order cannot be cancelled once any shipment has posted.
 - Tracked supplier returns require an explicit original receipt allocation from the same purchase
   and product. The quantity cannot exceed either the allocation's unused units or the current
   stock at the purchase warehouse. The return reduces supplier goods cost; it does not move cash.

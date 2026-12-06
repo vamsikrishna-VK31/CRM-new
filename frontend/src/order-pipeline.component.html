@@ -74,9 +74,11 @@
         <table>
           <thead><tr><th scope="col">Product</th><th scope="col" class="amount">Quantity</th><th scope="col" class="amount">Unit price</th><th scope="col" class="amount">Discount</th><th scope="col" class="amount">Line total</th><th scope="col">Posted sale</th></tr></thead>
           <tbody>@for (line of data.lines; track line.id) {
-            <tr><td><strong>{{ line.productName }}</strong> <small>{{ line.sku }}</small></td><td class="amount">{{ line.quantity }}</td>
+            <tr><td><strong>{{ line.productName }}</strong> <small>{{ line.sku }}</small></td><td class="amount">{{ line.quantity }}
+              @if (progress(line.id); as units) { <small class="shipment-count">{{ units.shipped }} shipped · {{ units.remaining }} left</small> }
+            </td>
               <td class="amount">{{ line.unitPrice | currency:'INR' }}</td><td class="amount">{{ line.discount | currency:'INR' }}</td><td class="amount">{{ line.total | currency:'INR' }}</td>
-              <td>{{ line.postedSaleId === null ? 'Not posted' : '#' + line.postedSaleId }}
+              <td>{{ line.postedSaleId === null ? ((progress(line.id)?.shipped ?? 0) > 0 ? 'See shipments' : 'Not posted') : '#' + line.postedSaleId }}
                 @if (line.allocations?.length) {
                   <ul class="delivery-trace" [attr.aria-label]="line.productName+' delivery trace'">
                     @for (entry of line.allocations; track entry.ledgerId) {
@@ -91,6 +93,30 @@
       <p class="order-total"><strong>Order total {{ data.order.total | currency:'INR' }}</strong> · Includes {{ data.order.tax | currency:'INR' }} tax</p>
       @if (data.order.state === 'DELIVERED') { <p>Each posted sale line can be invoiced in the Invoices workspace using its sale ID.</p> }
       @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
+      @if (shippingLoading()) { <p role="status">Checking shipment history…</p> }
+      @if (shippingError()) { <p class="error alert" role="alert">{{ shippingError() }} <button mat-button (click)="loadShipping()">Retry</button></p> }
+      @if (shipping(); as shipHistory) {
+        @if (shipHistory.content.length) {
+          <section class="order-history" aria-label="Posted shipments">
+            <h3>Posted shipments</h3>
+            @for (shipment of shipHistory.content; track shipment.id) {
+              <details>
+                <summary>{{ shipment.reference }} · {{ shipment.recordedAt | date:'medium' }}</summary>
+                <ul>@for (line of shipment.lines; track line.saleId) {
+                  <li>{{ productName(line.orderLineId) }} × {{ line.quantity }} · Sale #{{ line.saleId }} · {{ line.total | currency:'INR' }} ({{ line.tax | currency:'INR' }} tax)</li>
+                }</ul>
+              </details>
+            }
+            @if (shipHistory.totalPages > 1) {
+              <div class="pager">
+                <button mat-button [disabled]="shippingLoading() || shipHistory.page === 0" (click)="loadShipping(shipHistory.page-1)">Newer shipments</button>
+                <span>Page {{ shipHistory.page+1 }} of {{ shipHistory.totalPages }}</span>
+                <button mat-button [disabled]="shippingLoading() || shipHistory.page+1 >= shipHistory.totalPages" (click)="loadShipping(shipHistory.page+1)">Older shipments</button>
+              </div>
+            }
+          </section>
+        }
+      }
       @if (historyError()) { <p class="error alert" role="alert">{{ historyError() }}</p> }
       @if (historyLoading()) { <p role="status">Loading revision history…</p> }
       @if (history(); as versions) {
@@ -123,12 +149,39 @@
             <p>This deducts stock and posts each line as a sale in one transaction. Delivery cannot be undone here.</p>
             <crm-order-delivery-allocations [token]="token" [orderId]="data.order.id" [lines]="data.lines" (checked)="deliveryAllocations.set($event)" />
           }
+          @else if (action === 'ship') {
+            @if (!shipmentSelection().length) {
+              <p>Enter only the units leaving this warehouse now. Remaining units stay on the order.</p>
+              <label>Shipment reference <input [(ngModel)]="shipReference" maxlength="80" autocomplete="off"></label>
+              <div class="shipment-inputs">
+                @for (line of data.lines; track line.id) {
+                  @if (progress(line.id); as units) {
+                    @if (units.remaining > 0) {
+                      <label>{{ line.productName }} shipped now
+                        <input type="number" min="0" step="1" [max]="units.remaining" [(ngModel)]="shipUnits[line.id]">
+                        <small>{{ units.remaining }} units left</small>
+                      </label>
+                    }
+                  }
+                }
+              </div>
+            } @else {
+              <p>{{ shipReference }} · This posts stock and sales for this shipment only. Use the same reference for an exact retry.</p>
+              <ul>@for (line of shipmentSelection(); track line.id) { <li>{{ line.productName }} × {{ line.quantity }}</li> }</ul>
+              <crm-order-delivery-allocations [token]="token" [orderId]="data.order.id" [lines]="shipmentSelection()" (checked)="deliveryAllocations.set($event)" />
+            }
+          }
           @else if (action === 'cancel') { <p>A cancelled order cannot be reopened. No stock has been posted.</p> }
           @else if (action === 'approve') { <p>Approve reviewed quote revision {{ data.order.revisionNumber }}. If it changed, reopen it to review the latest version.</p> }
           @else { <p>This advances the quotation and does not post stock or a payment.</p> }
           <div class="form-actions">
             <button mat-button type="button" [disabled]="busy()" (click)="pendingAction.set(null)">Back</button>
-            <button mat-flat-button type="button" [disabled]="busy()||(action==='deliver'&&deliveryAllocations()===null)" (click)="proceed()">{{ busy() ? 'Saving…' : 'Confirm' }}</button>
+            @if (action === 'ship' && !shipmentSelection().length) {
+              <button mat-flat-button type="button" [disabled]="!shipping() || shippingLoading() || !!shippingError()" (click)="reviewShipment()">Review shipment</button>
+            } @else {
+              @if (action === 'ship') { <button mat-button type="button" [disabled]="busy()" (click)="editShipment()">Edit quantities</button> }
+              <button mat-flat-button type="button" [disabled]="busy()||((action==='deliver'||action==='ship')&&deliveryAllocations()===null)" (click)="proceed()">{{ busy() ? 'Saving…' : action === 'ship' ? 'Confirm shipment' : 'Confirm' }}</button>
+            }
           </div>
         </div>
       } @else {
@@ -137,8 +190,11 @@
           <button mat-button type="button" [disabled]="historyLoading()" (click)="loadHistory()">Revision history</button>
           @if (canManage) {
             @if (data.order.state === 'QUOTATION') { <button mat-button type="button" (click)="edit()">Edit quotation</button> }
-            @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED') {
+            @if (data.order.state!=='DELIVERED' && data.order.state!=='CANCELLED' && data.order.state!=='PARTIAL') {
               <button mat-button type="button" (click)="ask('cancel')">Cancel order</button>
+            }
+            @if (data.order.state === 'ORDERED') {
+              <button mat-button type="button" (click)="ask('ship')">Record shipment</button>
             }
             @if (advance(data.order.state); as nextAction) {
               <button mat-flat-button type="button" (click)="ask(nextAction)">{{ actionLabels[nextAction] }}</button>

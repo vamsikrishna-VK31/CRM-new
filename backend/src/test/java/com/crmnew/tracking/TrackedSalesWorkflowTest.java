@@ -213,6 +213,72 @@ class TrackedSalesWorkflowTest {
         return returns.post(new SalesReturnService.PostReturn(sale,quantity,reference,"Sellable customer goods",choices),"accountant");
     }
 
+    @Test
+    void partialShipmentsCanReuseALotButEachSaleReturnsItsOwnAllocation() {
+        String warehouse=reference();
+        Product lot=product(Product.TrackingMode.LOT);
+        long identity=receive(lot,warehouse,"ORDER-LOT",3,null);
+        var quote=orders.quote(new SalesOrderService.QuoteRequest(customer(),warehouse,
+                List.of(new SalesOrderService.Items(lot.id,3,new BigDecimal("1.01")))),"sales");
+        long order=quote.order().id();
+        long line=quote.lines().getFirst().id();
+        orders.approve(order,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager");
+        orders.transition(order,SalesOrderService.Action.ORDER,"sales");
+
+        String ref=reference();
+        var in=new SalesOrderService.ShipmentInput(ref,List.of(new SalesOrderService.ShipLine(line,1)),List.of(allocation(line,identity,1)));
+        var first=orders.ship(order,in,"sales");
+        assertThat(orders.ship(order,in,"sales")).isEqualTo(first);
+        assertThat(orders.get(order).order().state()).isEqualTo(State.PARTIAL);
+        assertThat(orders.shipmentHistory(order,0,10).progress().getFirst().remaining()).isEqualTo(2);
+        fails(409,()->orders.transition(order,SalesOrderService.Action.CANCEL,"sales"));
+        fails(409,()->orders.transition(order,SalesOrderService.Action.DELIVER,"sales"));
+        fails(409,()->orders.ship(order,new SalesOrderService.ShipmentInput(ref,
+                List.of(new SalesOrderService.ShipLine(line,2)),List.of(allocation(line,identity,2))),"sales"));
+        fails(409,()->orders.ship(order,new SalesOrderService.ShipmentInput(reference(),
+                List.of(new SalesOrderService.ShipLine(line,3)),List.of(allocation(line,identity,3))),"sales"));
+
+        Product changed=products.findById(lot.id).orElseThrow();
+        changed.unitPrice=new BigDecimal("48.00");changed.taxRate=new BigDecimal("12.00");products.saveAndFlush(changed);
+
+        var second=orders.ship(order,new SalesOrderService.ShipmentInput(reference(),
+                List.of(new SalesOrderService.ShipLine(line,2)),List.of(allocation(line,identity,2))),"sales");
+        assertThat(orders.get(order).order().state()).isEqualTo(State.DELIVERED);
+        assertThat(orders.ship(order,in,"sales")).isEqualTo(first);
+        var a=first.lines().getFirst();var b=second.lines().getFirst();
+        assertThat(a.tax().add(b.tax())).isEqualByComparingTo(quote.order().tax());
+        assertThat(a.total().add(b.total())).isEqualByComparingTo(quote.order().total());
+        assertThat(a.discount().add(b.discount())).isEqualByComparingTo("1.01");
+        assertThat(ledger.balance(lot.id,warehouse)).isZero();
+        var source1=returns.options(a.saleId(),0,10).options().getContent().getFirst();
+        var source2=returns.options(b.saleId(),0,10).options().getContent().getFirst();
+        assertThat(source1.sourceAllocationId()).isNotEqualTo(source2.sourceAllocationId());
+        fails(409,()->credit(a.saleId(),1,reference(),List.of(new SalesReturnService.SelectedAllocation(source2.sourceAllocationId(),1))));
+        credit(a.saleId(),1,reference(),List.of(new SalesReturnService.SelectedAllocation(source1.sourceAllocationId(),1)));
+        assertThat(returns.options(b.saleId(),0,10).options().getContent().getFirst().remainingQuantity()).isEqualTo(2);
+    }
+
+    @Test
+    void multiLineFailedShipmentRollsBackEarlierLineAndReferenceCanBeRetried() {
+        Product one=product(Product.TrackingMode.NONE), next=product(Product.TrackingMode.NONE);
+        String warehouse=reference();
+        catalog.move(new CatalogService.StockInput(one.id,warehouse,2,CatalogService.Direction.IN,reference()),"inventory");
+        var order=ordered(customer(),warehouse,new SalesOrderService.Items(one.id,2),new SalesOrderService.Items(next.id,2));
+        long id=order.order().id();
+        var list=order.lines().stream().map(l->new SalesOrderService.ShipLine(l.id(),1)).toList();
+        var request=new SalesOrderService.ShipmentInput(reference(),list,List.of());
+        long before=saleRows.count();
+        fails(409,()->orders.ship(id,request,"sales"));
+        assertThat(saleRows.count()).isEqualTo(before);
+        assertThat(ledger.balance(one.id,warehouse)).isEqualTo(2);
+        assertThat(orders.shipmentHistory(id,0,10).content()).isEmpty();
+        catalog.move(new CatalogService.StockInput(next.id,warehouse,2,CatalogService.Direction.IN,reference()),"inventory");
+        var success=orders.ship(id,new SalesOrderService.ShipmentInput(request.reference(),list.reversed(),List.of()),"sales");
+        assertThat(orders.ship(id,request,"sales")).isEqualTo(success);
+        assertThat(success.lines()).hasSize(2);
+        assertThat(orders.shipmentHistory(id,0,10).progress()).allSatisfy(progress->assertThat(progress.shipped()).isEqualTo(1));
+    }
+
     private int compete(SalesOrderService.OrderDetail order,long serialId,CountDownLatch ready,CountDownLatch gate) throws InterruptedException {
         ready.countDown();
         if(!gate.await(6,TimeUnit.SECONDS))throw new IllegalStateException("Thread never received start gate");

@@ -50,6 +50,17 @@ public class SalesOrderController {
                @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
         return service.allocationOptions(id,lineId,page,size);
     }
+    @GetMapping("/{id}/shipments")
+    public SalesOrderService.ShipmentHistory shipments(@PathVariable long id,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="10") int size){
+        return service.shipmentHistory(id,page,size);
+    }
+    @PostMapping("/{id}/shipments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SalesOrderService.ShipmentView ship(@PathVariable long id,
+            @Valid @RequestBody SalesOrderService.ShipmentInput input,Principal user){
+        return service.ship(id,input,user.getName());
+    }
     @PostMapping("/{id}/deliver")
     public SalesOrderService.OrderDetail deliver(@PathVariable long id,
             @Valid @RequestBody(required=false) SalesOrderService.DeliveryRequest request,Principal user){

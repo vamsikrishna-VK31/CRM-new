@@ -27,7 +27,7 @@ interface SalesReturnAllocations extends JpaRepository<SalesReturnAllocation,Lon
     String SOURCE = """
         from crm_order_stock_allocation a join crm_order_line l on a.order_line_id=l.id
           join crm_stock_identity i on i.id=a.identity_id and i.product_id=l.product_id
-        where l.posted_sale_id=:saleId
+        where a.sale_id=:saleId
         """;
     String REMAINING = """
         a.quantity-coalesce((select sum(r.quantity) from crm_sales_return_allocation r where r.source_allocation_id=a.id),0)

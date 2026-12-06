@@ -8,12 +8,16 @@ import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
 import {DeliveryAllocation, OrderDeliveryAllocationsComponent} from './order-delivery-allocations.component';
 
-type State = 'QUOTATION' | 'APPROVED' | 'ORDERED' | 'DELIVERED' | 'CANCELLED';
-type Action = 'approve' | 'order' | 'deliver' | 'cancel';
+type State = 'QUOTATION' | 'APPROVED' | 'ORDERED' | 'PARTIAL' | 'DELIVERED' | 'CANCELLED';
+type Action = 'approve' | 'order' | 'deliver' | 'ship' | 'cancel';
 type Page<T> = { content: T[]; totalPages: number; totalElements: number };
 type Header = { id: number; version: number; revisionNumber: number; reference: string; customerId: number; warehouse: string; state: State; subtotal: number; tax: number; total: number; createdAt: string; updatedAt: string };
 type Line = { id: number; lineNumber: number; productId: number; sku: string; productName: string; quantity: number; unitPrice: number; taxRate: number; discount: number; subtotal: number; tax: number; total: number; postedSaleId: number | null; trackingMode?:'NONE'|'LOT'|'SERIAL'; allocations?:{identityId:number;code:string;quantity:number;ledgerId:number}[]|null };
 type Detail = { order: Header; lines: Line[] };
+type Shipment = { id: number; reference: string; recordedAt: string; lines: { orderLineId: number; saleId: number;
+  quantity: number; discount: number; subtotal: number; tax: number; total: number }[] };
+type ShipmentProgress = { lineId: number; shipped: number; remaining: number };
+type ShipmentHistory = { progress: ShipmentProgress[]; content: Shipment[]; page: number; totalPages: number };
 type DraftLine = { productId: number | null; quantity: number; discount: number | null };
 type Revision = { id: number; revisionNumber: number; orderVersion: number; recordedAt: string; recordedBy: string; snapshot: Detail };
 type Customer = { id: number; name: string; company: string | null };
@@ -35,6 +39,7 @@ export class OrderPipelineComponent implements OnChanges {
   private listRequest?: Subscription;
   private detailRequest?: Subscription;
   private historyRequest?: Subscription;
+  private shipmentRequest?: Subscription;
 
   readonly headers = signal<Header[]>([]);
   readonly customers = signal<Customer[]>([]);
@@ -55,6 +60,12 @@ export class OrderPipelineComponent implements OnChanges {
   readonly selectedRevision = signal<Revision | null>(null);
   readonly pendingAction = signal<Action | null>(null);
   readonly deliveryAllocations = signal<DeliveryAllocation[] | null>(null);
+  readonly shipping = signal<ShipmentHistory | null>(null);
+  readonly shippingError = signal('');
+  readonly shippingLoading = signal(false);
+  readonly shipmentSelection = signal<Line[]>([]);
+  shipUnits: Record<number, number | null> = {};
+  shipReference = '';
   readonly listError = signal('');
   readonly detailError = signal('');
   readonly notices = signal('');
@@ -63,10 +74,10 @@ export class OrderPipelineComponent implements OnChanges {
   draft: DraftLine[] = [{ productId: null, quantity: 1, discount: null }];
 
   readonly stateLabels: Record<State, string> = {
-    QUOTATION: 'Quotation', APPROVED: 'Approved', ORDERED: 'Ordered', DELIVERED: 'Delivered', CANCELLED: 'Cancelled'
+    QUOTATION: 'Quotation', APPROVED: 'Approved', ORDERED: 'Ordered', PARTIAL: 'Partially delivered', DELIVERED: 'Delivered', CANCELLED: 'Cancelled'
   };
   readonly actionLabels: Record<Action, string> = {
-    approve: 'Approve quote', order: 'Place order', deliver: 'Deliver and post sales', cancel: 'Cancel order'
+    approve: 'Approve quote', order: 'Place order', deliver: 'Deliver and post sales', ship: 'Record shipment', cancel: 'Cancel order'
   };
 
   ngOnChanges(): void {
@@ -98,10 +109,10 @@ export class OrderPipelineComponent implements OnChanges {
     this.detailRequest?.unsubscribe();
     this.detailError.set('');
     this.pendingAction.set(null);
-    this.clearHistory();
+    this.clearHistory(); this.clearShipping();
     this.detailRequest = this.http.get<Detail>('/api/orders/' + id, { headers: this.auth() })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
-        next: response => this.detail.set(response),
+        next: response => this.show(response),
         error: e => this.listError.set(this.explain(e, 'Unable to load this order.'))
       });
   }
@@ -136,7 +147,7 @@ export class OrderPipelineComponent implements OnChanges {
   close(): void {
     if (this.busy()) return;
     this.editing.set(false); this.editingExisting.set(false); this.detail.set(null); this.pendingAction.set(null); this.detailError.set('');
-    this.clearHistory();
+    this.clearHistory(); this.clearShipping();
   }
 
   closeQuote(): void {
@@ -163,6 +174,49 @@ export class OrderPipelineComponent implements OnChanges {
     this.historyRequest?.unsubscribe();
     this.history.set(null); this.historyError.set(''); this.historyPage.set(0); this.historyPages.set(0); this.selectedRevision.set(null);
   }
+
+  private show(data: Detail): void {
+    this.detail.set(data);
+    if (['ORDERED','PARTIAL','DELIVERED'].includes(data.order.state)) this.loadShipping();
+  }
+
+  loadShipping(page = 0): void {
+    const order = this.detail()?.order;
+    if (!order || page < 0) return;
+    this.shipmentRequest?.unsubscribe(); this.shippingError.set(''); this.shippingLoading.set(true);
+    this.shipmentRequest = this.http.get<ShipmentHistory>('/api/orders/' + order.id + '/shipments', {
+      headers: this.auth(), params: { page, size: 10 }
+    }).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.shippingLoading.set(false))).subscribe({
+      next: history => this.shipping.set(history),
+      error: error => this.shippingError.set(this.explain(error, 'Unable to load shipment progress.'))
+    });
+  }
+  private clearShipping(): void {
+    this.shipmentRequest?.unsubscribe(); this.shipping.set(null); this.shippingError.set(''); this.shipmentSelection.set([]);
+  }
+  progress(id: number): ShipmentProgress | undefined { return this.shipping()?.progress.find(line => line.lineId === id); }
+  productName(id: number): string { return this.detail()?.lines.find(line => line.id === id)?.productName ?? ('Line #' + id); }
+
+  reviewShipment(): void {
+    const data = this.detail(), history = this.shipping();
+    if (!data || !history || this.shippingLoading() || this.shippingError()) return;
+    const shares: Line[] = [];
+    this.detailError.set('');
+    for (const line of data.lines) {
+      const q = this.shipUnits[line.id] ?? 0;
+      const remaining = this.progress(line.id)?.remaining ?? 0;
+      if (!Number.isSafeInteger(q) || q < 0 || q > remaining) {
+        this.detailError.set('Enter a whole number up to the remaining units for ' + line.productName + '.'); return;
+      }
+      if (q > 0) shares.push({ ...line, quantity: q });
+    }
+    if (!shares.length || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(this.shipReference.trim())) {
+      this.detailError.set('Enter the shipment reference and at least one positive quantity.'); return;
+    }
+    this.deliveryAllocations.set(null); this.shipmentSelection.set(shares);
+  }
+
+  editShipment(): void { this.shipmentSelection.set([]); this.deliveryAllocations.set(null); }
 
   quote(): void {
     if (!this.canManage || this.busy()) return;
@@ -191,13 +245,17 @@ export class OrderPipelineComponent implements OnChanges {
 
   advance(state: State): Action | null {
     if (state === 'QUOTATION' && !this.canApprove) return null;
-    return ({ QUOTATION: 'approve', APPROVED: 'order', ORDERED: 'deliver', DELIVERED: null, CANCELLED: null } satisfies Record<State, Action | null>)[state];
+    return ({ QUOTATION: 'approve', APPROVED: 'order', ORDERED: 'deliver', PARTIAL: 'ship', DELIVERED: null, CANCELLED: null } satisfies Record<State, Action | null>)[state];
   }
 
   ask(action: Action): void {
     if (!this.canManage || this.busy()) return;
     this.detailError.set('');
     this.deliveryAllocations.set(null);
+    if (action === 'ship') {
+      this.shipUnits = {}; this.shipReference = ''; this.shipmentSelection.set([]);
+      if (!this.shipping()) this.loadShipping();
+    }
     this.pendingAction.set(action);
   }
 
@@ -205,10 +263,22 @@ export class OrderPipelineComponent implements OnChanges {
     const action = this.pendingAction(), header = this.detail()?.order;
     if (!this.canManage || !action || !header || this.busy() || (action === 'approve' && !this.canApprove)) return;
     const allocations = this.deliveryAllocations();
+    if (action === 'ship') {
+      const chosen = this.shipmentSelection();
+      if (!chosen.length || allocations === null) return;
+      this.busy.set(true); this.detailError.set('');
+      this.http.post<Shipment>('/api/orders/' + header.id + '/shipments', {
+        reference: this.shipReference, lines: chosen.map(l => ({lineId: l.id, quantity: l.quantity})), allocations
+      }, {headers: this.auth()}).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.busy.set(false))).subscribe({
+        next: shipment => { this.notices.set('Shipment ' + shipment.reference + ' posted.'); this.inspect(header.id); this.load(); },
+        error: error => this.detailError.set(this.explain(error, 'Could not confirm the shipment. Reuse the same reference for an exact retry.'))
+      });
+      return;
+    }
     if (action === 'deliver' && allocations === null) return;
     const body = action === 'approve' ? {version:header.version} : action === 'deliver' ? {allocations} : {};
     this.send('/api/orders/' + header.id + '/' + action, body, result => {
-      this.detail.set(result); this.pendingAction.set(null); this.load();
+      this.show(result); this.pendingAction.set(null); this.load();
     });
   }
 
