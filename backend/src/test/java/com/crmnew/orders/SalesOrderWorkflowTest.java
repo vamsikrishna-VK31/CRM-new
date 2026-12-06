@@ -3,6 +3,7 @@ package com.crmnew.orders;
 import com.crmnew.catalog.*;
 import com.crmnew.contacts.*;
 import com.crmnew.sales.*;
+import com.crmnew.security.AccountRole;
 import com.crmnew.tracking.StockTrackingService;
 import com.crmnew.invoices.*;
 import com.crmnew.salesreturns.SalesReturnService;
@@ -118,14 +119,14 @@ class SalesOrderWorkflowTest {
         assertThat(revised.lines().getFirst().discount()).isEqualByComparingTo("25.00");
         assertThatThrownBy(()->service.revise(id,update,"stale editor")).isInstanceOfSatisfying(ResponseStatusException.class,
                 e->assertThat(e.getStatusCode().value()).isEqualTo(409));
-        assertThatThrownBy(()->service.approve(id,new SalesOrderService.ApprovalRequest(original.order().version()),"reviewer"))
+        assertThatThrownBy(()->service.approve(id,new SalesOrderService.ApprovalRequest(original.order().version()),"reviewer",AccountRole.MANAGER))
                 .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(409));
         var history=service.revisionHistory(id,0,10);
         assertThat(history.content()).extracting(SalesOrderService.RevisionView::revisionNumber).containsExactly(2,1);
         assertThat(history.content().getLast().snapshot().order().total()).isEqualByComparingTo("650.00");
         assertThat(history.content().getLast().snapshot().lines()).hasSize(2);
         assertThat(history.content().getFirst().recordedBy()).isEqualTo("editor");
-        var approved=service.approve(id,new SalesOrderService.ApprovalRequest(revised.order().version()),"reviewer");
+        var approved=service.approve(id,new SalesOrderService.ApprovalRequest(revised.order().version()),"reviewer",AccountRole.MANAGER);
         assertThat(approved.order().state()).isEqualTo(State.APPROVED);
         var afterApproval=new SalesOrderService.ReviseRequest(approved.order().version(),f.customer.id,f.warehouse,
                 List.of(new SalesOrderService.Items(f.second.id,1)));
@@ -177,8 +178,60 @@ class SalesOrderWorkflowTest {
         assertThat(service.revisionHistory(original.order().id(),0,10).content()).hasSize(1);
     }
 
+    @Test
+    void thresholdAndSeparationUsePersistedPolicyAndCaptureAnImmutableDecision(){
+        var fixture=fixture();
+        var current=service.approvalPolicy();
+        var newPolicy=new SalesOrderService.PolicyInput(current.version(),new BigDecimal("650.00"),true);
+        expects(403,()->service.updateApprovalPolicy(newPolicy,"manager",AccountRole.MANAGER));
+        var saved=service.updateApprovalPolicy(newPolicy,"policy-owner",AccountRole.BUSINESS_OWNER);
+        try {
+            assertThat(saved.version()).isEqualTo(current.version()+1);
+            assertThat(saved.escalationThreshold()).isEqualTo("650.00");
+            expects(409,()->service.updateApprovalPolicy(newPolicy,"policy-owner",AccountRole.BUSINESS_OWNER));
+            var quote=quote(fixture);
+            long id=quote.order().id();
+            var unchanged=quote.lines().stream().map(l->new SalesOrderService.Items(l.productId(),l.quantity(),l.discount())).toList();
+            var first=service.revise(id,new SalesOrderService.ReviseRequest(quote.order().version(),fixture.customer.id,
+                    fixture.warehouse,unchanged),"first-editor");
+            var revised=service.revise(id,new SalesOrderService.ReviseRequest(first.order().version(),fixture.customer.id,
+                    fixture.warehouse,unchanged),"latest-editor");
+            long version=revised.order().version();
+            var approval=new SalesOrderService.ApprovalRequest(version,saved.version());
+            expects(403,()->service.approve(id,approval,"TEST",AccountRole.BUSINESS_OWNER));
+            expects(403,()->service.approve(id,approval,"FIRST-EDITOR",AccountRole.SUPER_ADMIN));
+            expects(403,()->service.approve(id,approval,"latest-editor",AccountRole.SUPER_ADMIN));
+            expects(403,()->service.approve(id,approval,"other-manager",AccountRole.MANAGER));
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,current.version()),
+                    "review-owner",AccountRole.BUSINESS_OWNER));
+            assertThat(service.approvalReview(id,"other-manager",AccountRole.MANAGER).reason()).contains("business owner");
+            assertThat(service.approvalReview(id,"review-owner",AccountRole.BUSINESS_OWNER).permitted()).isTrue();
+            assertThat(service.approvalReview(id,"review-owner",AccountRole.BUSINESS_OWNER).evidence()).isNull();
+            service.approve(id,approval,"review-owner",AccountRole.BUSINESS_OWNER);
+            var evidence=service.approvalReview(id,"sales",AccountRole.SALES_EXECUTIVE).evidence();
+            assertThat(evidence.approvedBy()).isEqualTo("review-owner");
+            assertThat(evidence.approvedTotal()).isEqualByComparingTo("650.00");
+            assertThat(evidence.revisionNumber()).isEqualTo(3);
+            assertThat(evidence.policyVersion()).isEqualTo(saved.version());
+            assertThat(evidence.separateDuties()).isTrue();
+            expects(409,()->service.approve(id,approval,"review-owner",AccountRole.BUSINESS_OWNER));
+
+            var smaller=service.quote(new SalesOrderService.QuoteRequest(fixture.customer.id,fixture.warehouse,
+                    List.of(new SalesOrderService.Items(fixture.first.id,1))),"sales");
+            service.approve(smaller.order().id(),new SalesOrderService.ApprovalRequest(smaller.order().version(),saved.version()),
+                    "other-manager",AccountRole.MANAGER);
+        } finally {
+            service.updateApprovalPolicy(new SalesOrderService.PolicyInput(saved.version(),null,false),"policy-owner",AccountRole.BUSINESS_OWNER);
+        }
+    }
+
+    private void expects(int status,org.assertj.core.api.ThrowableAssert.ThrowingCallable action){
+        assertThatThrownBy(action).isInstanceOfSatisfying(ResponseStatusException.class,
+                e->assertThat(e.getStatusCode().value()).isEqualTo(status));
+    }
+
     private void ordered(long id) {
-        assertThat(service.approve(id, new SalesOrderService.ApprovalRequest(service.get(id).order().version()), "test").order().state()).isEqualTo(State.APPROVED);
+        assertThat(service.approve(id, new SalesOrderService.ApprovalRequest(service.get(id).order().version()), "test",AccountRole.MANAGER).order().state()).isEqualTo(State.APPROVED);
         assertThat(service.transition(id, Action.ORDER, "test").order().state()).isEqualTo(State.ORDERED);
     }
 

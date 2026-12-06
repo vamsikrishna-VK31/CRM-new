@@ -85,6 +85,8 @@ SELECT 'supplier cash records', count(*),
        coalesce(sum(amount) FILTER (WHERE type = 'PAYMENT'),0),
        coalesce(sum(amount) FILTER (WHERE type = 'REFUND'),0) FROM public.crm_supplier_settlement;
 SELECT 'tracked purchase receipts', count(*), coalesce(sum(quantity),0) FROM public.crm_purchase_receipt_allocation;
+SELECT 'quote approval policy', count(*), coalesce(sum(version),0) FROM public.crm_quote_approval_policy;
+SELECT 'quote approval evidence', count(*), coalesce(sum(approved_total),0) FROM public.crm_quote_approval;
 SELECT 'customer shipments', count(*), 0 FROM public.crm_sales_shipment;
 SELECT 'customer shipment units', count(*), coalesce(sum(quantity),0) FROM public.crm_sales_shipment_line;
 SELECT 'customer shipment total', count(*), coalesce(sum(subtotal+tax),0) FROM public.crm_sales_shipment_line;

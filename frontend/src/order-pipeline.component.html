@@ -3,6 +3,7 @@
     <div><h2>Quotation and order pipeline</h2><small>{{ total() }} orders · Stock changes only when a delivery is posted.</small></div>
     <div class="order-actions">
       <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
+      @if (canConfigureApproval) { <button mat-button type="button" (click)="openPolicy()">Approval policy</button> }
       @if (canManage) { <button mat-flat-button type="button" (click)="create()">Create quotation</button> }
     </div>
   </div>
@@ -63,6 +64,41 @@
   </div>
 }
 
+@if (editingPolicy()) {
+  <div class="modal-backdrop">
+    <section class="panel modal order-modal" role="dialog" aria-modal="true" aria-labelledby="policy-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closePolicy()">
+      <h2 id="policy-title">Quotation approval policy</h2>
+      <p>Rules apply to quotations that still await approval. Saved approvals keep their original policy.</p>
+      @if (policyBusy()) { <p role="status">Working…</p> }
+      @if (policyError()) { <p class="error alert" role="alert">{{ policyError() }}</p> }
+      @if (approvalPolicy(); as policy) {
+        <form (ngSubmit)="savePolicy()">
+          <label>Owner approval threshold (INR)
+            <input cdkFocusInitial name="approvalThreshold" inputmode="decimal" maxlength="20" [(ngModel)]="approvalThreshold">
+            <small>At or above this total, including tax, only a business owner or super admin can approve. Leave blank to disable the threshold.</small>
+          </label>
+          <label class="approval-check">
+            <input type="checkbox" name="approvalSeparateDuties" [(ngModel)]="approvalSeparateDuties">
+            <span>Require a different reviewer from anyone who created or revised the quotation</span>
+          </label>
+          @if (policy.changedAt) { <p>Last updated by {{ policy.changedBy }} · {{ policy.changedAt | date:'medium' }}</p> }
+          <div class="form-actions">
+            <button mat-button type="button" [disabled]="policyBusy()" (click)="closePolicy()">Close</button>
+            <button mat-button type="button" [disabled]="policyBusy()" (click)="reloadPolicy()">Reload rules</button>
+            <button mat-flat-button type="submit" [disabled]="policyBusy()">Save approval policy</button>
+          </div>
+        </form>
+      } @else {
+        <div class="form-actions">
+          <button mat-button type="button" [disabled]="policyBusy()" (click)="closePolicy()">Close</button>
+          <button mat-button type="button" [disabled]="policyBusy()" (click)="reloadPolicy()">Retry</button>
+        </div>
+      }
+    </section>
+  </div>
+}
+
 @if (!editing()) {
 @if (detail(); as data) {
   <div class="modal-backdrop">
@@ -93,6 +129,17 @@
       <p class="order-total"><strong>Order total {{ data.order.total | currency:'INR' }}</strong> · Includes {{ data.order.tax | currency:'INR' }} tax</p>
       @if (data.order.state === 'DELIVERED') { <p>Each posted sale line can be invoiced in the Invoices workspace using its sale ID.</p> }
       @if (detailError()) { <p class="error alert" role="alert">{{ detailError() }}</p> }
+      @if (approvalLoading() && data.order.state === 'QUOTATION' && canApprove) { <p role="status">Checking approval rules…</p> }
+      @if (approvalError() && data.order.state === 'QUOTATION' && canApprove) {
+        <p class="error alert" role="alert">{{ approvalError() }} <button mat-button (click)="loadApproval(data.order.id)">Retry approval check</button></p>
+      }
+      @if (approvalReview(); as review) {
+        @if (data.order.state === 'QUOTATION' && canApprove && !review.permitted) { <p class="order-notice" role="status">{{ review.reason }}</p> }
+        @if (review.evidence; as evidence) {
+          <p class="order-notice">Approved revision {{ evidence.revisionNumber }} by {{ evidence.approvedBy }}
+            on {{ evidence.approvedAt | date:'medium' }} · Policy version {{ evidence.policyVersion }}</p>
+        }
+      }
       @if (shippingLoading()) { <p role="status">Checking shipment history…</p> }
       @if (shippingError()) { <p class="error alert" role="alert">{{ shippingError() }} <button mat-button (click)="loadShipping()">Retry</button></p> }
       @if (shipping(); as shipHistory) {

@@ -5,6 +5,7 @@ import com.crmnew.contacts.*;
 import com.crmnew.orders.SalesOrderService;
 import com.crmnew.orders.SalesOrder.State;
 import com.crmnew.sales.*;
+import com.crmnew.security.AccountRole;
 import com.crmnew.salesreturns.SalesReturnService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -222,7 +223,7 @@ class TrackedSalesWorkflowTest {
                 List.of(new SalesOrderService.Items(lot.id,3,new BigDecimal("1.01")))),"sales");
         long order=quote.order().id();
         long line=quote.lines().getFirst().id();
-        orders.approve(order,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager");
+        orders.approve(order,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager",AccountRole.MANAGER);
         orders.transition(order,SalesOrderService.Action.ORDER,"sales");
 
         String ref=reference();
@@ -293,7 +294,7 @@ class TrackedSalesWorkflowTest {
     private SalesOrderService.OrderDetail ordered(long customer,String warehouse,SalesOrderService.Items... lines){
         var quote=orders.quote(new SalesOrderService.QuoteRequest(customer,warehouse,List.of(lines)),"sales");
         long id=quote.order().id();
-        orders.approve(id,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager");
+        orders.approve(id,new SalesOrderService.ApprovalRequest(quote.order().version()),"manager",AccountRole.MANAGER);
         return orders.transition(id,SalesOrderService.Action.ORDER,"sales");
     }
     private SalesOrderService.OrderDetail deliver(SalesOrderService.OrderDetail order,SalesOrderService.AllocationInput... rows){

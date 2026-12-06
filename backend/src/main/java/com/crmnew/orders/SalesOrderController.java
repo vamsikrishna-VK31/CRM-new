@@ -1,6 +1,8 @@
 package com.crmnew.orders;
 
 import jakarta.validation.Valid;
+import com.crmnew.security.AccountRole;
+import org.springframework.security.core.Authentication;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.*;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -40,10 +42,29 @@ public class SalesOrderController {
                                                    @RequestParam(defaultValue="10") int size) {
         return service.revisionHistory(id,page,size);
     }
+    @GetMapping("/approval-policy")
+    public SalesOrderService.PolicyView policy(){return service.approvalPolicy();}
+
+    @PutMapping("/approval-policy")
+    public SalesOrderService.PolicyView policy(@Valid @RequestBody SalesOrderService.PolicyInput input,Authentication user){
+        return service.updateApprovalPolicy(input,user.getName(),role(user));
+    }
+
+    @GetMapping("/{id}/approval-review")
+    public SalesOrderService.Review approvalReview(@PathVariable long id,Authentication user){
+        return service.approvalReview(id,user.getName(),role(user));
+    }
+
     @PostMapping("/{id}/approve")
     public SalesOrderService.OrderDetail approve(@PathVariable long id,
-          @Valid @RequestBody SalesOrderService.ApprovalRequest request,Principal user) {
-        return service.approve(id,request,user.getName());
+          @Valid @RequestBody SalesOrderService.ApprovalRequest request,Authentication user) {
+        return service.approve(id,request,user.getName(),role(user));
+    }
+
+    private static AccountRole role(Authentication user){
+        return java.util.Arrays.stream(AccountRole.values()).filter(r->user.getAuthorities().stream()
+            .anyMatch(a->a.getAuthority().equals(r.authority())))
+            .findFirst().orElse(null);
     }
     @GetMapping("/{id}/allocation-options/{lineId}")
     public SalesOrderService.AllocationPage allocations(@PathVariable long id,@PathVariable long lineId,

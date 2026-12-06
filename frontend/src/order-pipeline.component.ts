@@ -18,6 +18,11 @@ type Shipment = { id: number; reference: string; recordedAt: string; lines: { or
   quantity: number; discount: number; subtotal: number; tax: number; total: number }[] };
 type ShipmentProgress = { lineId: number; shipped: number; remaining: number };
 type ShipmentHistory = { progress: ShipmentProgress[]; content: Shipment[]; page: number; totalPages: number };
+type ApprovalReview = { policyVersion: number; permitted: boolean; reason: string | null; evidence: {
+  revisionNumber: number; approvedTotal: number; policyVersion: number; approvedAt: string; approvedBy: string; approverRole: string;
+} | null };
+type ApprovalPolicy = { version: number; escalationThreshold: string | null; separateDuties: boolean;
+  changedAt: string | null; changedBy: string | null };
 type DraftLine = { productId: number | null; quantity: number; discount: number | null };
 type Revision = { id: number; revisionNumber: number; orderVersion: number; recordedAt: string; recordedBy: string; snapshot: Detail };
 type Customer = { id: number; name: string; company: string | null };
@@ -34,12 +39,25 @@ export class OrderPipelineComponent implements OnChanges {
   @Input({ required: true }) token = '';
   @Input() canManage = true;
   @Input() canApprove = true;
+  @Input() canConfigureApproval = false;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
   private detailRequest?: Subscription;
   private historyRequest?: Subscription;
   private shipmentRequest?: Subscription;
+  private approvalRequest?: Subscription;
+  private policyRequest?: Subscription;
+
+  readonly approvalReview = signal<ApprovalReview | null>(null);
+  readonly approvalLoading = signal(false);
+  readonly approvalError = signal('');
+  readonly approvalPolicy = signal<ApprovalPolicy | null>(null);
+  readonly editingPolicy = signal(false);
+  readonly policyError = signal('');
+  readonly policyBusy = signal(false);
+  approvalThreshold = '';
+  approvalSeparateDuties = false;
 
   readonly headers = signal<Header[]>([]);
   readonly customers = signal<Customer[]>([]);
@@ -109,7 +127,7 @@ export class OrderPipelineComponent implements OnChanges {
     this.detailRequest?.unsubscribe();
     this.detailError.set('');
     this.pendingAction.set(null);
-    this.clearHistory(); this.clearShipping();
+    this.clearHistory(); this.clearShipping(); this.clearApproval();
     this.detailRequest = this.http.get<Detail>('/api/orders/' + id, { headers: this.auth() })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: response => this.show(response),
@@ -147,7 +165,7 @@ export class OrderPipelineComponent implements OnChanges {
   close(): void {
     if (this.busy()) return;
     this.editing.set(false); this.editingExisting.set(false); this.detail.set(null); this.pendingAction.set(null); this.detailError.set('');
-    this.clearHistory(); this.clearShipping();
+    this.clearHistory(); this.clearShipping(); this.clearApproval();
   }
 
   closeQuote(): void {
@@ -176,8 +194,52 @@ export class OrderPipelineComponent implements OnChanges {
   }
 
   private show(data: Detail): void {
-    this.detail.set(data);
+    this.detail.set(data); this.loadApproval(data.order.id);
     if (['ORDERED','PARTIAL','DELIVERED'].includes(data.order.state)) this.loadShipping();
+  }
+
+  private clearApproval(): void {
+    this.approvalRequest?.unsubscribe(); this.approvalReview.set(null); this.approvalError.set('');
+  }
+  loadApproval(orderId: number): void {
+    this.clearApproval(); this.approvalLoading.set(true);
+    this.approvalRequest = this.http.get<ApprovalReview>('/api/orders/' + orderId + '/approval-review', {headers: this.auth()})
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.approvalLoading.set(false))).subscribe({
+        next: review => this.approvalReview.set(review),
+        error: error => this.approvalError.set(this.explain(error, 'Unable to verify approval rules.'))
+      });
+  }
+  openPolicy(): void {
+    if (!this.canConfigureApproval || this.policyBusy() || this.detail() || this.editing()) return;
+    this.editingPolicy.set(true); this.reloadPolicy();
+  }
+  reloadPolicy(): void {
+    if (!this.canConfigureApproval || !this.editingPolicy()) return;
+    this.policyRequest?.unsubscribe(); this.policyBusy.set(true); this.policyError.set(''); this.approvalPolicy.set(null);
+    this.policyRequest = this.http.get<ApprovalPolicy>('/api/orders/approval-policy', {headers: this.auth()})
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.policyBusy.set(false))).subscribe({
+        next: policy => {
+          this.approvalPolicy.set(policy); this.approvalThreshold = policy.escalationThreshold ?? '';
+          this.approvalSeparateDuties = policy.separateDuties;
+        },
+        error: error => this.policyError.set(this.explain(error, 'Unable to load approval rules.'))
+      });
+  }
+  closePolicy(): void { if (!this.policyBusy()) this.editingPolicy.set(false); }
+  savePolicy(): void {
+    const policy = this.approvalPolicy();
+    if (!this.canConfigureApproval || !policy || this.policyBusy()) return;
+    const threshold = this.approvalThreshold.trim();
+    if (threshold && (!/^\d{1,17}(\.\d{1,2})?$/.test(threshold) || !/[1-9]/.test(threshold))) {
+      this.policyError.set('Enter a positive INR amount with up to two decimal places, or leave it blank.'); return;
+    }
+    this.policyBusy.set(true); this.policyError.set('');
+    this.http.put<ApprovalPolicy>('/api/orders/approval-policy', {
+      version: policy.version, escalationThreshold: threshold || null, separateDuties: this.approvalSeparateDuties
+    }, {headers: this.auth()}).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.policyBusy.set(false))).subscribe({
+      next: saved => { this.approvalPolicy.set(saved); this.editingPolicy.set(false); this.notices.set('Quotation approval policy saved.'); },
+      error: error => this.policyError.set(this.explain(error, 'Unable to save approval rules. Reload before trying again.'))
+    });
   }
 
   loadShipping(page = 0): void {
@@ -238,18 +300,18 @@ export class OrderPipelineComponent implements OnChanges {
     };
     this.send(header ? '/api/orders/' + header.id + '/quotation' : '/api/orders', body,
       result => {
-        this.editing.set(false); this.editingExisting.set(false); this.detail.set(result); this.page.set(0); this.load();
+        this.editing.set(false); this.editingExisting.set(false); this.show(result); this.page.set(0); this.load();
         if (this.history() !== null) this.loadHistory();
       }, header ? 'PUT' : 'POST');
   }
 
   advance(state: State): Action | null {
-    if (state === 'QUOTATION' && !this.canApprove) return null;
+    if (state === 'QUOTATION' && (!this.canApprove || !this.approvalReview()?.permitted)) return null;
     return ({ QUOTATION: 'approve', APPROVED: 'order', ORDERED: 'deliver', PARTIAL: 'ship', DELIVERED: null, CANCELLED: null } satisfies Record<State, Action | null>)[state];
   }
 
   ask(action: Action): void {
-    if (!this.canManage || this.busy()) return;
+    if (!this.canManage || this.busy() || (action === 'approve' && !this.approvalReview()?.permitted)) return;
     this.detailError.set('');
     this.deliveryAllocations.set(null);
     if (action === 'ship') {
@@ -276,7 +338,9 @@ export class OrderPipelineComponent implements OnChanges {
       return;
     }
     if (action === 'deliver' && allocations === null) return;
-    const body = action === 'approve' ? {version:header.version} : action === 'deliver' ? {allocations} : {};
+    const review = this.approvalReview();
+    if (action === 'approve' && !review?.permitted) return;
+    const body = action === 'approve' ? {version:header.version,policyVersion:review?.policyVersion} : action === 'deliver' ? {allocations} : {};
     this.send('/api/orders/' + header.id + '/' + action, body, result => {
       this.show(result); this.pendingAction.set(null); this.load();
     });

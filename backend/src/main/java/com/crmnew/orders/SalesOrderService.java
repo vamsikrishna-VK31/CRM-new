@@ -8,6 +8,7 @@ import com.crmnew.contacts.Contact;
 import com.crmnew.contacts.ContactRepository;
 import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleService;
+import com.crmnew.security.AccountRole;
 import com.crmnew.tracking.StockTrackingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -37,7 +38,17 @@ public class SalesOrderService {
     public record ReviseRequest(@NotNull @PositiveOrZero Long version, @NotNull @Positive Long customerId,
                                 @NotBlank @Size(max=80) String warehouse,
                                 @NotEmpty @Size(max=30) List<@NotNull @Valid Items> lines) {}
-    public record ApprovalRequest(@NotNull @PositiveOrZero Long version) {}
+    public record ApprovalRequest(@NotNull @PositiveOrZero Long version,@PositiveOrZero Long policyVersion) {
+        public ApprovalRequest(Long version){this(version,null);}
+    }
+    public record PolicyInput(@NotNull @PositiveOrZero Long version,
+                              @DecimalMin("0.01") @Digits(integer=17,fraction=2) BigDecimal escalationThreshold,
+                              @NotNull Boolean separateDuties) {}
+    public record PolicyView(long version,String escalationThreshold,boolean separateDuties,Instant changedAt,String changedBy) {}
+    public record ApprovalEvidence(long quoteVersion,int revisionNumber,BigDecimal approvedTotal,long policyVersion,
+                            BigDecimal escalationThreshold,boolean separateDuties,Instant approvedAt,String approvedBy,
+                            AccountRole approverRole) {}
+    public record Review(long policyVersion,boolean permitted,String reason,ApprovalEvidence evidence) {}
     public record OrderSummary(long id, Long version, int revisionNumber, String reference, long customerId, String warehouse, State state,
                                BigDecimal subtotal, BigDecimal tax, BigDecimal total, Instant createdAt, Instant updatedAt) {}
     public record LineView(long id, int lineNumber, long productId, String sku, String productName, long quantity,
@@ -78,11 +89,13 @@ public class SalesOrderService {
     private final SalesOrderStockAllocationRepository stockAllocations;
     private final SalesShipments shipments;
     private final SalesShipmentLines shippedLines;
+    private final QuoteApprovalPolicies policies;
+    private final QuoteApprovals approvals;
 
     public SalesOrderService(SalesOrderRepository orders, SalesOrderLineRepository lines, ContactRepository contacts,
                              ProductRepository products, SaleService sales, QuoteRevisionRepository revisions, ObjectMapper mapper,
                              StockTrackingService tracking, SalesOrderStockAllocationRepository stockAllocations,
-                             SalesShipments shipments, SalesShipmentLines shippedLines) {
+                             SalesShipments shipments, SalesShipmentLines shippedLines, QuoteApprovalPolicies policies, QuoteApprovals approvals) {
         this.orders = orders;
         this.lines = lines;
         this.contacts = contacts;
@@ -93,6 +106,7 @@ public class SalesOrderService {
         this.tracking=tracking;
         this.stockAllocations=stockAllocations;
         this.shipments=shipments; this.shippedLines=shippedLines;
+        this.policies=policies; this.approvals=approvals;
     }
 
     @Transactional(readOnly = true)
@@ -149,18 +163,82 @@ public class SalesOrderService {
     }
 
     @Transactional
-    public OrderDetail approve(long id,ApprovalRequest request,String actor){
+    public OrderDetail approve(long id,ApprovalRequest request,String actor,AccountRole role){
         var order=lockOrder(id);
         require(order.state,State.QUOTATION,State.APPROVED);
         checkVersion(order,request.version());
+        var policy=policies.readCurrentLocked().orElseGet(this::defaultPolicy);
+        if(request.policyVersion()!=null&&!request.policyVersion().equals(policy.version))
+            throw fail(CONFLICT,"Approval rules changed. Reopen the quotation to review the current rules.");
+        String restriction=approvalRestriction(order,policy,actor,role);
+        if(restriction!=null)throw fail(FORBIDDEN,restriction);
         var orderLines=lines.findByOrderIdOrderByLineNumberAsc(id);
         if(orderLines.isEmpty())throw fail(CONFLICT,"The original quotation lines are unavailable.");
         ensureSnapshot(order,orderLines);
+        var evidence=new QuoteApproval();
+        evidence.orderId=id; evidence.quoteVersion=order.version; evidence.revisionNumber=order.revisionNumber;
+        evidence.approvedTotal=order.total; evidence.policyVersion=policy.version; evidence.escalationThreshold=policy.escalationThreshold;
+        evidence.separateDuties=policy.separateDuties; evidence.approvedAt=instant(); evidence.approvedBy=actor; evidence.approverRole=role;
+        approvals.saveAndFlush(evidence);
         order.state=State.APPROVED;
-        order.updatedAt=instant();
+        order.updatedAt=evidence.approvedAt;
         order.updatedBy=actor;
         orders.saveAndFlush(order);
         return toDetail(order,orderLines);
+    }
+
+    @Transactional(readOnly=true)
+    public PolicyView approvalPolicy(){
+        return policyView(policies.findById(1L).orElseGet(this::defaultPolicy));
+    }
+
+    @Transactional
+    public PolicyView updateApprovalPolicy(PolicyInput input,String actor,AccountRole role){
+        if(!seniorApprover(role))throw fail(FORBIDDEN,"Only a business owner or super admin can change the approval policy.");
+        var threshold=input.escalationThreshold();
+        if(input.version()==null||input.version()<0||input.separateDuties()==null
+                ||threshold!=null&&(threshold.signum()<=0||threshold.scale()>2||threshold.precision()-threshold.scale()>17))
+            throw fail(BAD_REQUEST,"Enter a valid threshold above zero with at most two decimal places, or leave it blank.");
+        var policy=policies.lockCurrent().orElseGet(this::defaultPolicy);
+        if(!input.version().equals(policy.version))throw fail(CONFLICT,"Approval rules changed. Reload them before saving.");
+        BigDecimal normalized=threshold==null?null:threshold.setScale(2,RoundingMode.UNNECESSARY);
+        if(Objects.equals(normalized,policy.escalationThreshold)&&policy.separateDuties==input.separateDuties())return policyView(policy);
+        policy.version=Math.incrementExact(policy.version);
+        policy.escalationThreshold=normalized;policy.separateDuties=input.separateDuties();
+        policy.changedAt=instant();policy.changedBy=actor;
+        return policyView(policies.saveAndFlush(policy));
+    }
+
+    @Transactional(readOnly=true)
+    public Review approvalReview(long id,String actor,AccountRole role){
+        var order=orders.findById(id).orElseThrow(()->fail(NOT_FOUND,"Order not found."));
+        var policy=policies.findById(1L).orElseGet(this::defaultPolicy);
+        var evidence=approvals.findByOrderId(id).map(a->new ApprovalEvidence(a.quoteVersion,a.revisionNumber,
+                a.approvedTotal,a.policyVersion,a.escalationThreshold,a.separateDuties,a.approvedAt,a.approvedBy,a.approverRole)).orElse(null);
+        String reason=order.state==State.QUOTATION?approvalRestriction(order,policy,actor,role):"This quotation is no longer pending approval.";
+        return new Review(policy.version,reason==null,reason,evidence);
+    }
+
+    private String approvalRestriction(SalesOrder order,QuoteApprovalPolicy policy,String actor,AccountRole role){
+        if(!seniorApprover(role)&&role!=AccountRole.MANAGER)return "Only designated approval roles can approve quotations.";
+        if(policy.separateDuties && (actor.equalsIgnoreCase(order.createdBy)||actor.equalsIgnoreCase(order.updatedBy)
+                ||revisions.existsByOrderIdAndRecordedByIgnoreCase(order.id,actor)))
+            return "A different reviewer must approve this quotation. You created or revised it.";
+        if(policy.escalationThreshold!=null && order.total.compareTo(policy.escalationThreshold)>=0 && !seniorApprover(role))
+            return "This quotation total requires approval by a business owner or super admin.";
+        return null;
+    }
+
+    private boolean seniorApprover(AccountRole role){
+        return role==AccountRole.SUPER_ADMIN||role==AccountRole.BUSINESS_OWNER;
+    }
+    private QuoteApprovalPolicy defaultPolicy(){
+        var policy=new QuoteApprovalPolicy();policy.id=1L;
+        return policy;
+    }
+    private PolicyView policyView(QuoteApprovalPolicy policy){
+        return new PolicyView(policy.version,policy.escalationThreshold==null?null:policy.escalationThreshold.toPlainString(),
+                policy.separateDuties,policy.changedAt,policy.changedBy);
     }
 
     @Transactional(readOnly=true)

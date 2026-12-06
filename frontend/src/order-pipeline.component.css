@@ -27,3 +27,6 @@
 .shipment-count { display: block; white-space: nowrap; }
 .shipment-inputs { display: grid; grid-template-columns: repeat(auto-fit,minmax(10rem,1fr)); gap: .7rem; margin-top: .7rem; }
 .shipment-inputs label { display: grid; gap: .25rem; }
+
+.approval-check { display: flex; align-items: flex-start; gap: .6rem; padding-block: .75rem; }
+.approval-check input[type=checkbox] { inline-size: auto; }
