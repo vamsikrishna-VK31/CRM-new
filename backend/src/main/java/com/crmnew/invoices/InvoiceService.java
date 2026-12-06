@@ -23,10 +23,10 @@ public class InvoiceService {
     private final SaleRepository sales;
 
     public record IssueRequest(@NotNull @Positive Long saleId, LocalDate dueDate) {}
-    public enum Status { OPEN, PART_PAID, PAID }
+    public enum Status { OPEN, PART_PAID, PAID, CREDITED }
     public record InvoiceView(long id, String number, long saleId, String saleReference, long customerId,
                               LocalDate issuedDate, LocalDate dueDate, BigDecimal subtotal, BigDecimal tax,
-                              BigDecimal total, BigDecimal paid, BigDecimal outstanding, Status status, boolean overdue) {}
+                              BigDecimal total, BigDecimal paid, BigDecimal credited, BigDecimal outstanding, Status status, boolean overdue) {}
     public record InvoicePage(java.util.List<InvoiceView> content, int number, int size, long totalElements, int totalPages) {}
 
     public InvoiceService(InvoiceRepository invoices, SaleRepository sales) {
@@ -75,17 +75,19 @@ public class InvoiceService {
     }
 
     private static InvoiceView view(Invoice invoice, Sale sale, LocalDate today) {
-        if (sale == null || sale.paid == null) {
+        if (sale == null || sale.paid == null || sale.credited == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The linked sale payment ledger is unavailable.");
         }
         BigDecimal paid = sale.paid;
-        BigDecimal remaining = invoice.total.subtract(paid);
-        if (remaining.signum() < 0 || paid.signum() < 0) {
+        BigDecimal credited = sale.credited;
+        BigDecimal remaining = invoice.total.subtract(paid).subtract(credited);
+        if (remaining.signum() < 0 || paid.signum() < 0 || credited.signum() < 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The linked sale payment ledger does not match the invoice total.");
         }
-        Status status = remaining.signum() == 0 ? Status.PAID : paid.signum() > 0 ? Status.PART_PAID : Status.OPEN;
+        Status status = remaining.signum() == 0 ? (credited.signum() > 0 ? Status.CREDITED : Status.PAID)
+                : paid.signum() > 0 ? Status.PART_PAID : Status.OPEN;
         return new InvoiceView(invoice.id, invoice.number, invoice.saleId, invoice.saleReference, invoice.customerId,
-                invoice.issuedDate, invoice.dueDate, invoice.subtotal, invoice.tax, invoice.total, paid, remaining, status,
+                invoice.issuedDate, invoice.dueDate, invoice.subtotal, invoice.tax, invoice.total, paid, credited, remaining, status,
                 remaining.signum() > 0 && invoice.dueDate.isBefore(today));
     }
 }

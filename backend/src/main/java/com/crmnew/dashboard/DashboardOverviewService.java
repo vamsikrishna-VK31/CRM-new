@@ -73,22 +73,33 @@ public class DashboardOverviewService {
                 : start(currentMonthStart);
         LocalDate salesFetchStart = previousFirstDate.isBefore(previousMonthStart) ? previousFirstDate : previousMonthStart;
         List<Sale> sales = queries.salesBetween(start(salesFetchStart), asOf);
+        List<DashboardQueries.Credit> credits = queries.creditsBetween(start(salesFetchStart), asOf);
         List<Payment> receipts = queries.receiptsBetween(currentStart, asOf);
         List<Expense> expenses = queries.expensesBetween(previousFirstDate, today.plusDays(1));
         List<StockMovement> moves = queries.movesBetween(currentStart, asOf);
         List<Sale> currentSales = between(sales, currentStart, asOf);
         List<Sale> priorSales = between(sales, previousStart, priorEnd);
+        var currentCredits = creditsBetween(credits, currentStart, asOf);
+        var priorCredits = creditsBetween(credits, previousStart, priorEnd);
         // Expense documents have a date, not a transaction time; compare matched local business days.
         BigDecimal expenseTotal = expenseTotal(expenses, firstDate, today.plusDays(1));
         BigDecimal priorExpense = expenseTotal(expenses, previousFirstDate, firstDate);
         boolean hasExpenseBaseline = expenses.stream().anyMatch(e -> !e.expenseDate.isBefore(previousFirstDate)
                 && e.expenseDate.isBefore(firstDate));
-        BigDecimal revenue = revenue(currentSales);
-        BigDecimal gross = gross(currentSales);
+        BigDecimal revenue = revenue(currentSales).subtract(creditRevenue(currentCredits));
+        BigDecimal gross = gross(currentSales).subtract(creditGross(currentCredits));
+        BigDecimal priorRevenue = revenue(priorSales).subtract(creditRevenue(priorCredits));
+        BigDecimal priorGross = gross(priorSales).subtract(creditGross(priorCredits));
+        boolean hasPriorSales = !priorSales.isEmpty() || !priorCredits.isEmpty();
         List<Sale> todaySales = between(currentSales, start(today), asOf);
         List<Sale> yesterdaySales = between(sales, start(today.minusDays(1)), now.minusDays(1).toInstant());
         List<Sale> monthSales = between(sales, start(currentMonthStart), asOf);
         List<Sale> previousMonthSales = between(sales, start(previousMonthStart), previousMonthEnd);
+
+        var todayCredits = creditsBetween(currentCredits,start(today),asOf);
+        var yesterdayCredits = creditsBetween(credits,start(today.minusDays(1)),now.minusDays(1).toInstant());
+        var monthCredits = creditsBetween(credits,start(currentMonthStart),asOf);
+        var previousMonthCredits = creditsBetween(credits,start(previousMonthStart),previousMonthEnd);
 
         var stock = queries.productStock();
         BigDecimal inventoryValue = stock.stream().map(p -> p.unitCost().multiply(BigDecimal.valueOf(p.quantity())))
@@ -96,12 +107,14 @@ public class DashboardOverviewService {
         BigDecimal receivables = saleRepository.receivables();
 
         Map<String, Kpi> kpis = new LinkedHashMap<>();
-        kpis.put("totalRevenue", kpi(revenue, priorSales.isEmpty() ? null : revenue(priorSales)));
-        kpis.put("grossProfit", kpi(gross, priorSales.isEmpty() ? null : gross(priorSales)));
-        kpis.put("netProfit", kpi(gross.subtract(expenseTotal), priorSales.isEmpty() && !hasExpenseBaseline
-                ? null : gross(priorSales).subtract(priorExpense)));
-        kpis.put("todaySales", kpi(revenue(todaySales), yesterdaySales.isEmpty() ? null : revenue(yesterdaySales)));
-        kpis.put("monthlySales", kpi(revenue(monthSales), previousMonthSales.isEmpty() ? null : revenue(previousMonthSales)));
+        kpis.put("totalRevenue", kpi(revenue, hasPriorSales ? priorRevenue : null));
+        kpis.put("grossProfit", kpi(gross, hasPriorSales ? priorGross : null));
+        kpis.put("netProfit", kpi(gross.subtract(expenseTotal), !hasPriorSales && !hasExpenseBaseline
+                ? null : priorGross.subtract(priorExpense)));
+        kpis.put("todaySales", kpi(revenue(todaySales).subtract(creditRevenue(todayCredits)), yesterdaySales.isEmpty() && yesterdayCredits.isEmpty()
+                ? null : revenue(yesterdaySales).subtract(creditRevenue(yesterdayCredits))));
+        kpis.put("monthlySales", kpi(revenue(monthSales).subtract(creditRevenue(monthCredits)), previousMonthSales.isEmpty() && previousMonthCredits.isEmpty()
+                ? null : revenue(previousMonthSales).subtract(creditRevenue(previousMonthCredits))));
         kpis.put("pendingCollections", kpi(receivables, null));
         kpis.put("inventoryValue", kpi(inventoryValue, null));
         kpis.put("outstandingInvoices", kpi(BigDecimal.valueOf(invoiceRepository.countOutstanding()), null));
@@ -117,6 +130,16 @@ public class DashboardOverviewService {
             day.orders++;
             productFigures.computeIfAbsent(sale.productId, x -> new ProductFigures()).include(sale);
             activities.add(new Activity("SALE", "Sale " + sale.reference, sale.postedAt));
+        }
+        for (var credit : currentCredits) {
+            var day = dayByDate.get(date(credit.at()));
+            day.revenue = day.revenue.subtract(credit.subtotal());
+            day.gross = day.gross.subtract(credit.subtotal().subtract(credit.productCost()));
+            var figures = productFigures.computeIfAbsent(credit.productId(), x -> new ProductFigures());
+            figures.revenue = figures.revenue.subtract(credit.subtotal());
+            figures.profit = figures.profit.subtract(credit.subtotal().subtract(credit.productCost()));
+            figures.quantity -= credit.quantity();
+            activities.add(new Activity("SALES_CREDIT", "Sales credit " + credit.reference(), credit.at()));
         }
         for (Payment receipt : receipts) {
             var day = dayByDate.get(date(receipt.recordedAt));
@@ -198,6 +221,15 @@ public class DashboardOverviewService {
         return sales.stream().filter(s -> !s.postedAt.isBefore(start) && s.postedAt.isBefore(end)).toList();
     }
 
+    private static List<DashboardQueries.Credit> creditsBetween(List<DashboardQueries.Credit> credits, Instant start, Instant end) {
+        return credits.stream().filter(c -> !c.at().isBefore(start) && c.at().isBefore(end)).toList();
+    }
+    private static BigDecimal creditRevenue(List<DashboardQueries.Credit> credits) {
+        return credits.stream().map(DashboardQueries.Credit::subtotal).reduce(ZERO, BigDecimal::add);
+    }
+    private static BigDecimal creditGross(List<DashboardQueries.Credit> credits) {
+        return credits.stream().map(c -> c.subtotal().subtract(c.productCost())).reduce(ZERO, BigDecimal::add);
+    }
     private static BigDecimal expenseTotal(List<Expense> expenses, LocalDate start, LocalDate end) {
         return expenses.stream().filter(e -> !e.expenseDate.isBefore(start) && e.expenseDate.isBefore(end))
                 .map(e -> e.amount).reduce(ZERO, BigDecimal::add);

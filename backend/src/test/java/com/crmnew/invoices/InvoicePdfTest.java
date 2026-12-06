@@ -31,7 +31,8 @@ class InvoicePdfTest {
         assertTrue(pdf.contains("Tax: INR 18.00"));
         assertTrue(pdf.contains("Gross total: INR 118.00"));
         assertTrue(pdf.contains("Recorded payments: INR 12.00"));
-        assertTrue(pdf.contains("Outstanding balance: INR 106.00"));
+        assertTrue(pdf.contains("Posted credits: INR 4.00"));
+        assertTrue(pdf.contains("Outstanding balance: INR 102.00"));
         assertTrue(pdf.contains("xref"));
         assertTrue(pdf.endsWith("%%EOF\n"));
     }
@@ -43,7 +44,7 @@ class InvoicePdfTest {
     private static InvoiceService.InvoiceView invoice(String number) {
         return new InvoiceService.InvoiceView(17, number, 10, "SALES-17", 7,
                 LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-30"),
-                amount("100.00"), amount("18.00"), amount("118.00"), amount("12.00"), amount("106.00"),
+                amount("100.00"), amount("18.00"), amount("118.00"), amount("12.00"), amount("4.00"), amount("102.00"),
                 InvoiceService.Status.PART_PAID, false);
     }
 

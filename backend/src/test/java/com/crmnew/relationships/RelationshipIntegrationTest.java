@@ -51,16 +51,19 @@ class RelationshipIntegrationTest {
         postRecord(bearer, "/api/inventory/movements", Map.of("productId",product,"warehouse","MAIN","quantity",5,
                 "reference","REL-IN","direction","IN"), 201);
         long sold = postRecord(bearer, "/api/sales", Map.of("reference","REL-SALE","customerId",customer,
-                "productId",product,"warehouse","MAIN","quantity",1),201).get("id").asLong();
+                "productId",product,"warehouse","MAIN","quantity",2),201).get("id").asLong();
         postRecord(bearer, "/api/sales/"+sold+"/payments", Map.of("reference","REL-PAY","amount",40,"method","CASH"), 201);
         postRecord(bearer, "/api/sales", Map.of("reference","REL-OTHER","customerId",other.get("id").asLong(),
                 "productId",product,"warehouse","MAIN","quantity",1),201);
+        postRecord(bearer,"/api/sales-returns",Map.of("saleId",sold,"reference","REL-CREDIT","quantity",1,"reason","Return to stock"),201);
         String timeline="/api/customers/"+customer+"/timeline";
         mvc.perform(get(timeline+"?size=1").header("Authorization",bearer)).andExpect(status().isOk())
             .andExpect(header().string("Cache-Control","no-store"))
             .andExpect(jsonPath("$.entries.length()").value(1)).andExpect(jsonPath("$.hasNext").value(true))
-            .andExpect(jsonPath("$.entries[0].type").value("PAYMENT")).andExpect(jsonPath("$.entries[0].amount").value(40));
+            .andExpect(jsonPath("$.entries[0].type").value("CREDIT")).andExpect(jsonPath("$.entries[0].amount").value(-120));
         mvc.perform(get(timeline+"?size=1&page=1").header("Authorization",bearer)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries[0].type").value("PAYMENT")).andExpect(jsonPath("$.entries[0].amount").value(40));
+        mvc.perform(get(timeline+"?size=1&page=2").header("Authorization",bearer)).andExpect(status().isOk())
             .andExpect(jsonPath("$.entries[0].reference").value("REL-SALE")).andExpect(jsonPath("$.hasNext").value(false));
         mvc.perform(get("/api/customers/"+other.get("id").asLong()+"/timeline").header("Authorization",bearer))
             .andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(1))

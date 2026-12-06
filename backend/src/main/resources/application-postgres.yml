@@ -12,3 +12,5 @@ spring:
     clean-disabled: true
     user: ${CRM_DB_MIGRATION_USERNAME:${CRM_DB_USERNAME}}
     password: ${CRM_DB_MIGRATION_PASSWORD:${CRM_DB_PASSWORD}}
+crm:
+  session-cookie-secure: true

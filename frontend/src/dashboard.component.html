@@ -56,8 +56,8 @@
     <section aria-labelledby="action-title">
       <div class="dash-heading"><div><span class="eyebrow">OPERATIONS</span><h2 id="action-title">Where to focus</h2></div></div>
       <div class="dash-grid details-grid">
-       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Top products</h3><p>Ranked by sales revenue</p></div>@if(canOpen('Products')){<button mat-button (click)="selectWorkspace.emit('Products')">Products</button>}</div>
-        @for(product of overview.topProducts;track $index){<div class="dash-row"><div><b>{{product.label}}</b><small>{{product.quantity}} sold · {{rupees(product.profit)}} profit</small></div><strong>{{rupees(product.revenue)}}</strong></div>}@empty{<p class="dash-empty small">No product sales this period.</p>}
+       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Top products</h3><p>Ranked by net sales after posted credits</p></div>@if(canOpen('Products')){<button mat-button (click)="selectWorkspace.emit('Products')">Products</button>}</div>
+        @for(product of overview.topProducts;track $index){<div class="dash-row"><div><b>{{product.label}}</b><small>{{product.quantity}} net units · {{rupees(product.profit)}} profit</small></div><strong>{{rupees(product.revenue)}}</strong></div>}@empty{<p class="dash-empty small">No product sales this period.</p>}
        </article>
        <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Outstanding from customers</h3><p>Balances on posted sales</p></div>@if(canOpen('Payments')){<button mat-button (click)="selectWorkspace.emit('Payments')">Payments</button>}</div>
         @for(debtor of overview.debtors;track $index){<div class="dash-row"><div><b>{{debtor.label}}</b></div><strong>{{rupees(debtor.value)}}</strong></div>}@empty{<p class="dash-empty small">No outstanding posted sales.</p>}

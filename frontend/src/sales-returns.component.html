@@ -1,0 +1,73 @@
+<article class="panel">
+  <header class="table-toolbar return-toolbar">
+    <div><h2>Sales returns and internal credits</h2><small>{{ total() }} records · No cash refunds are processed here.</small></div>
+    <div class="return-actions">
+      <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
+      @if (canPost) { <button mat-flat-button type="button" (click)="open()">Record return</button> }
+    </div>
+  </header>
+  @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
+  @if (announcement()) { <p class="return-notice" role="status">{{ announcement() }}</p> }
+  @if (loading()) { <p class="empty" role="status">Loading returns…</p> }
+  @else if (returns().length) {
+    <div class="table-scroll" tabindex="0" aria-label="Sales return records">
+      <table>
+        <thead><tr><th scope="col">Credit</th><th scope="col">Sale / product</th><th scope="col">Warehouse</th><th scope="col" class="number">Qty</th>
+          <th scope="col" class="number">Subtotal</th><th scope="col" class="number">Tax</th><th scope="col" class="number">Credit total</th>
+          <th scope="col">Recorded</th><th scope="col">Reason</th></tr></thead>
+        <tbody>@for (entry of returns(); track entry.id) {
+          <tr><td><strong>{{ entry.creditNumber }}</strong><br><small>{{ entry.reference }}</small></td>
+            <td>Sale #{{ entry.saleId }}<br><small>Product #{{ entry.productId }}</small></td><td>{{ entry.warehouse }}</td>
+            <td class="number">{{ entry.quantity }}</td><td class="number">{{ entry.subtotal | currency:'INR' }}</td>
+            <td class="number">{{ entry.tax | currency:'INR' }}</td><td class="number"><strong>{{ entry.total | currency:'INR' }}</strong></td>
+            <td>{{ entry.recordedAt | date:'mediumDate' }}<br><small>{{ entry.recordedBy }}</small></td>
+            <td class="return-reason">{{ entry.reason }}</td></tr>
+        }</tbody>
+      </table>
+    </div>
+  } @else if (!error()) {
+    <div class="empty"><strong>No sales returns recorded</strong><p>Returns appear here after stock receipt and credit are recorded.</p></div>
+  }
+  @if (totalPages() > 1) {
+    <div class="pager"><button mat-button type="button" [disabled]="loading() || page() === 0" (click)="move(-1)">Previous</button>
+      <span>Page {{ page() + 1 }} of {{ totalPages() }}</span><button mat-button type="button" [disabled]="loading() || page() + 1 >= totalPages()" (click)="move(1)">Next</button>
+    </div>
+  }
+</article>
+
+@if (editing()) {
+  <div class="modal-backdrop">
+    <section class="panel modal return-modal" role="dialog" aria-modal="true" aria-labelledby="return-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="return-title">Record a sales return</h2>
+      <p>Received goods go back into the original warehouse. The credit reduces only the uncollected balance and does not transfer money.</p>
+      <form (ngSubmit)="post()" #returnForm="ngForm">
+        <div class="fields">
+          <label>Posted sale ID
+            <input cdkFocusInitial type="number" name="saleId" list="return-sales" [(ngModel)]="saleId" min="1" step="1" required>
+          </label>
+          <label>Return quantity
+            <input type="number" name="quantity" [(ngModel)]="quantity" min="1" max="1000000000" step="1" required>
+          </label>
+        </div>
+        <datalist id="return-sales">@for (sale of sales(); track sale.id) { <option [value]="sale.id">{{ sale.reference }} · {{ sale.warehouse }}</option> }</datalist>
+        @if (matchingSale(); as sale) {
+          <div class="return-hint">Sale {{ sale.reference }} · {{ sale.quantity }} originally sold · {{ outstanding(sale) | currency:'INR' }} currently uncollected.</div>
+        }
+        <label>Unique return reference
+          <input name="reference" [(ngModel)]="reference" maxlength="80" required autocomplete="off">
+          <small>Use the same reference if retrying the same return.</small>
+        </label>
+        <label>Return reason <textarea name="reason" [(ngModel)]="reason" maxlength="500" required></textarea></label>
+        <label class="receipt-check"><input type="checkbox" name="confirmed" [(ngModel)]="confirmed" required>
+          <span>Goods were received and are suitable to put back into stock.</span>
+        </label>
+        @if (formError()) { <p class="error alert" role="alert">{{ formError() }}</p> }
+        <div class="form-actions"><button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="saving() || returnForm.invalid || !confirmed">
+            {{ saving() ? 'Recording…' : 'Record stock and credit' }}
+          </button></div>
+      </form>
+    </section>
+  </div>
+}

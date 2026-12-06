@@ -4,7 +4,7 @@ import {DatePipe} from '@angular/common';
 import {MatButtonModule} from '@angular/material/button';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 
-type Entry = {id:number;type:'PURCHASE'|'PAYMENT';reference:string;saleId:number;at:string;amount:number};
+type Entry = {id:number;type:'PURCHASE'|'PAYMENT'|'CREDIT';reference:string;saleId:number;at:string;amount:number};
 type Timeline = {entries:Entry[];page:number;size:number;hasNext:boolean};
 
 @Component({
@@ -19,7 +19,7 @@ type Timeline = {entries:Entry[];page:number;size:number;hasNext:boolean};
     .pager{margin-top:.5rem}
   `],
   template:`
-    <section aria-label="Customer purchase and payment history" [attr.aria-busy]="loading()">
+    <section aria-label="Customer purchases, payments and return credits" [attr.aria-busy]="loading()">
       @if(error()){<p class="error" role="alert">{{error()}}</p>}
       @if(loading()){<p class="quiet" role="status">Loading customer activity…</p>}
       @if(data();as timeline){
@@ -27,8 +27,9 @@ type Timeline = {entries:Entry[];page:number;size:number;hasNext:boolean};
           <ol class="timeline">
             @for(item of timeline.entries;track item.type+'-'+item.id){
               <li>
-                <div><strong>{{item.type==='PURCHASE'?'Purchase':'Payment'}}</strong>
-                  <p>{{item.reference}}</p><small><time [attr.datetime]="item.at">{{item.at | date:'d MMM yyyy, h:mm a':'+0530'}} IST</time></small>
+                <div><strong>{{item.type==='PURCHASE'?'Purchase':item.type==='PAYMENT'?'Payment':'Return credit'}}</strong>
+                  <p>{{item.reference}}</p>
+                  @if(item.type==='CREDIT'){<small>Balance adjustment, not a refund.</small>}<small><time [attr.datetime]="item.at">{{item.at | date:'d MMM yyyy, h:mm a':'+0530'}} IST</time></small>
                 </div>
                 <strong>{{money.format(item.amount)}}</strong>
               </li>
@@ -36,7 +37,7 @@ type Timeline = {entries:Entry[];page:number;size:number;hasNext:boolean};
           </ol>
           <div class="pager"><button mat-button type="button" (click)="load(timeline.page-1)" [disabled]="!timeline.page||loading()">Previous</button>
             <span>Page {{timeline.page+1}}</span><button mat-button type="button" (click)="load(timeline.page+1)" [disabled]="!timeline.hasNext||loading()">Next</button></div>
-        } @else {<p>No posted purchases or payments for this customer yet.</p>}
+        } @else {<p>No posted purchases, payments or credits for this customer yet.</p>}
       }
     </section>
   `

@@ -14,7 +14,7 @@ public class CatalogService {
  public record StockInput(@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity,@NotNull Direction direction,@NotBlank @Size(max=180) String reference){}
  public record TransferInput(@NotNull Long productId,@NotBlank @Size(max=80) String fromWarehouse,@NotBlank @Size(max=80) String toWarehouse,@Min(1) @Max(1000000000) long quantity,@NotBlank @Size(max=180) String reference){}
  public enum Direction {IN,OUT}
- public record ProductView(Long id,Long version,String sku,String name,String barcode,String category,String brand,String imageUrl,BigDecimal unitPrice,BigDecimal unitCost,BigDecimal taxRate,long reorderLevel,boolean active,long stockQuantity,String stockStatus){}
+ public record ProductView(Long id,Long version,String sku,String name,String barcode,String category,String brand,String imageUrl,BigDecimal unitPrice,BigDecimal unitCost,BigDecimal taxRate,long reorderLevel,boolean active,long stockQuantity,String stockStatus,Product.TrackingMode trackingMode){}
  private final ProductRepository products; private final StockMovementRepository movements;
  public CatalogService(ProductRepository products,StockMovementRepository movements){this.products=products;this.movements=movements;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
@@ -25,7 +25,7 @@ public class CatalogService {
   return org.hibernate.Hibernate.unproxy(locked,Product.class);
  }
  private ProductView view(Product p){return view(p,movements.total(p.id));}
- private ProductView view(Product p,long stock){return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK");}
+ private ProductView view(Product p,long stock){return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK",p.trackingMode);}
  @Transactional(readOnly=true) public Page<ProductView> list(int page,int size){Page<Product> rows=products.findAll(page(page,size));if(rows.isEmpty())return rows.map(p->view(p,0));
  Map<Long,Long> balances=new HashMap<>();
  movements.totals(rows.getContent().stream().map(p->p.id).toList()).forEach(t->balances.put(t.getProductId(),t.getQuantity()));
@@ -37,7 +37,35 @@ public class CatalogService {
  private String warehouse(String s){return s.trim().toUpperCase(Locale.ROOT);}
  private StockMovement append(long id,String wh,long quantity,String reference,String actor){StockMovement m=new StockMovement();m.productId=id;m.warehouse=wh;m.quantity=quantity;m.reference=reference;m.recordedAt=Instant.now();m.recordedBy=actor;return movements.save(m);}
  private void checkBalance(long id,String wh,long quantity){if(movements.balance(id,wh)<quantity)throw new ResponseStatusException(HttpStatus.CONFLICT,"Insufficient stock");}
- @Transactional public StockMovement move(StockInput i,String actor){Product p=lock(i.productId());if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");String wh=warehouse(i.warehouse());long qty=i.quantity();if(qty<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);if(i.direction()==Direction.OUT){checkBalance(p.id,wh,qty);qty=-qty;}return append(p.id,wh,qty,i.reference(),actor);}
- @Transactional public List<StockMovement> transfer(TransferInput i,String actor){Product p=lock(i.productId());if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT);String from=warehouse(i.fromWarehouse()),to=warehouse(i.toWarehouse());if(from.equals(to)||i.quantity()<=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);checkBalance(p.id,from,i.quantity());return List.of(append(p.id,from,-i.quantity(),i.reference(),actor),append(p.id,to,i.quantity(),i.reference(),actor));}
+ private void requireUntracked(Product p){
+  if(p.trackingMode!=Product.TrackingMode.NONE)
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"This product requires a lot or serial allocation; use Stock Tracking");
+ }
+ @Transactional public StockMovement move(StockInput i,String actor){
+  Product p=lock(i.productId());requireUntracked(p);return applyLockedMove(p,i,actor);
+ }
+ /** Internal quantity boundary for StockTrackingService, which records the matching identity event in its enclosing transaction. */
+ @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+ public StockMovement moveWithTracking(StockInput i,String actor,Product.TrackingMode mode){
+  Product p=lock(i.productId());
+  if(mode==null||mode==Product.TrackingMode.NONE||p.trackingMode!=mode)
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"Product tracking mode does not match");
+  return applyLockedMove(p,i,actor);
+ }
+ private StockMovement applyLockedMove(Product p,StockInput i,String actor){
+  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
+  String wh=warehouse(i.warehouse());long qty=i.quantity();
+  if(qty<=0||qty>1_000_000_000L||i.direction()==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+  if(i.direction()==Direction.OUT){checkBalance(p.id,wh,qty);qty=-qty;}
+  return append(p.id,wh,qty,i.reference(),actor);
+ }
+ @Transactional public List<StockMovement> transfer(TransferInput i,String actor){
+  Product p=lock(i.productId());requireUntracked(p);
+  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT);
+  String from=warehouse(i.fromWarehouse()),to=warehouse(i.toWarehouse());
+  if(from.equals(to)||i.quantity()<=0||i.quantity()>1_000_000_000L)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+  checkBalance(p.id,from,i.quantity());
+  return List.of(append(p.id,from,-i.quantity(),i.reference(),actor),append(p.id,to,i.quantity(),i.reference(),actor));
+ }
  @Transactional(readOnly=true) public Page<StockMovement> history(Long productId,int page,int size){return productId==null?movements.findAll(page(page,size)):movements.findByProductId(productId,page(page,size));}
 }

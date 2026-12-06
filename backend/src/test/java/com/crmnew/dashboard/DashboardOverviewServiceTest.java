@@ -44,6 +44,26 @@ class DashboardOverviewServiceTest {
     }
 
     @Test
+    void creditsReduceRecognizedRevenueAndGrossProfitOnCreditDayWithoutReducingCashReceipts() {
+        var returnDate=Instant.parse("2026-12-06T05:00:00Z");
+        when(queries.creditsBetween(any(),any())).thenReturn(List.of(new DashboardQueries.Credit(
+                1L,"CR-1",1L,new BigDecimal("100.00"),new BigDecimal("65.00"),returnDate)));
+        var receipt=new Payment();
+        receipt.reference="PAY-1";
+        receipt.recordedAt=Instant.parse("2026-12-06T05:05:00Z");
+        receipt.amount=new BigDecimal("15.00");
+        when(queries.receiptsBetween(any(),any())).thenReturn(List.of(receipt));
+        when(sales.receivables()).thenReturn(BigDecimal.ZERO);
+        var snapshot=service.snapshot(7,NOW);
+        var day=snapshot.trend().getLast();
+        assertThat(day.revenue()).isEqualByComparingTo("-100.00");
+        assertThat(day.grossProfit()).isEqualByComparingTo("-35.00");
+        assertThat(day.collections()).isEqualByComparingTo("15.00");
+        assertThat(day.orders()).isZero();
+        assertThat(snapshot.kpis().get("todaySales").value()).isEqualByComparingTo("-100.00");
+    }
+
+    @Test
     void recordsCompareSameElapsedTimeAndSeparateReceiptsFromBookedExpenses() {
         var current = sale("2026-12-06T05:00:00Z", "100.00", "20.00", 2, "S1");
         var yesterdayEarly = sale("2026-12-05T04:00:00Z", "10.00", "5.00", 1, "S2");

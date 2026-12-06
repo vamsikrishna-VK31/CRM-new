@@ -1,0 +1,101 @@
+<div class="tracking-layout">
+  <article class="panel tracking-panel">
+    <h2>Stock tracking and counts</h2>
+    <p>Identify stock by batch or unique serial, or correct the on-hand quantity for a non-tracked product.</p>
+    <label>Product <select name="trackingProduct" [(ngModel)]="productId" (ngModelChange)="chooseProduct($event)" [disabled]="busy()">
+      <option [ngValue]="null">Choose a product</option>
+      @for (p of products(); track p.id) { <option [ngValue]="p.id">{{p.name}} ({{p.sku}})</option> }
+    </select></label>
+    @if (productPage() + 1 < productPages()) {
+      <button mat-button type="button" (click)="getProducts(productPage()+1)">Load more products</button>
+    }
+    @if (notice()) { <p role="status">{{notice()}}</p> }
+    @if (error()) { <p class="error" role="alert">{{error()}}</p> }
+  </article>
+
+  @if (selected(); as p) {
+    @if (p.trackingMode === 'NONE') {
+      <article class="panel tracking-panel">
+        <h3>Enable batch or serial tracking</h3>
+        <p>This one-time choice requires zero on-hand stock in every warehouse. Existing items and movements are not relabeled. While enabled, ordinary sales, purchases, and returns do not accept this product.</p>
+        <label>Tracking method <select name="trackingMode" [(ngModel)]="mode">
+          <option value="LOT">Lot or batch</option><option value="SERIAL">Serial number</option>
+        </select></label>
+        <button mat-stroked-button type="button" [disabled]="busy() || !p.active" (click)="enable(p)">Enable permanently</button>
+      </article>
+      <article class="panel tracking-panel">
+        <h3>Physical stock count</h3>
+        <p>Check the current balance before entering a count. Confirmation adds only the difference and rejects a stale balance.</p>
+        <div class="tracking-row">
+          <label>Warehouse code<input name="countWarehouse" [(ngModel)]="warehouse" (ngModelChange)="expected.set(null)" maxlength="80"></label>
+          <button mat-stroked-button type="button" (click)="getBalance(p)" [disabled]="!warehouse.trim()">Check balance</button>
+        </div>
+        @if (expected(); as old) {
+          <form (ngSubmit)="saveCount(p)" #countForm="ngForm">
+            <p>System stock at {{old.warehouse}}: <strong>{{old.quantity | number}}</strong></p>
+            <div class="tracking-fields">
+              <label>Counted quantity<input name="counted" type="number" required min="0" step="1" [(ngModel)]="counted"></label>
+              <label>Count reference<input name="countReference" required maxlength="80" [(ngModel)]="countReference"></label>
+              <label>Reason<input name="countReason" required maxlength="500" [(ngModel)]="reason"></label>
+            </div>
+            <button mat-flat-button type="submit" [disabled]="busy() || countForm.invalid || !p.active">Confirm stock count</button>
+          </form>
+        }
+        <h4>Count history</h4>
+        @if (!counts().length) { <p>No counts recorded.</p> }
+        @else {
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Stock count history">
+            <table aria-label="Stock count history"><thead><tr><th scope="col">Reference</th><th scope="col">Warehouse</th><th scope="col">System stock</th><th scope="col">Counted</th><th scope="col">Reason</th><th scope="col">Date</th></tr></thead>
+              <tbody>@for (row of counts(); track row.id) { <tr><td>{{row.reference}}</td><td>{{row.warehouse}}</td><td>{{row.expectedQuantity | number}}</td><td>{{row.countedQuantity | number}}</td><td>{{row.reason}}</td><td>{{row.recordedAt | date:'medium'}}</td></tr> }</tbody>
+            </table>
+          </div>
+          <div class="pager"><button type="button" mat-button [disabled]="countPage()===0" (click)="getCounts(countPage()-1)">Previous</button><span>Page {{countPage()+1}} of {{countPages()}}</span><button type="button" mat-button [disabled]="countPage()+1>=countPages()" (click)="getCounts(countPage()+1)">Next</button></div>
+        }
+      </article>
+    } @else {
+      <article class="panel tracking-panel">
+        <h3>{{p.trackingMode === 'LOT' ? 'Registered lots' : 'Registered serial numbers'}}</h3>
+        <p>{{p.trackingMode === 'LOT' ? 'Lots can hold multiple units.' : 'A serial identifies one unit and cannot be in two warehouses at the same time.'}} Correct tracked balances using identified stock in or out, not bulk counts.</p>
+        <form (ngSubmit)="register(p)" #identityForm="ngForm">
+          <div class="tracking-fields">
+            <label>{{p.trackingMode === 'LOT' ? 'Lot code' : 'Serial number'}} <input name="identityCode" required maxlength="80" [(ngModel)]="code"></label>
+            @if (p.trackingMode === 'LOT') { <label>Expiry date (optional)<input name="expiryDate" type="date" [(ngModel)]="expiryDate"></label> }
+          </div>
+          <button mat-flat-button type="submit" [disabled]="busy() || identityForm.invalid || !p.active">Register identity</button>
+        </form>
+        @if (!identities().length) { <p>No identities registered.</p> }
+        @else {
+          <ul class="tracking-identities">@for (item of identities(); track item.id) {
+            <li><button mat-stroked-button type="button" [attr.aria-pressed]="identity()?.id===item.id" [disabled]="busy()" (click)="selectIdentity(item)">{{item.code}}</button>@if (item.expiryDate) { <small>Expiry {{item.expiryDate}}</small> }</li>
+          }</ul>
+          <div class="pager"><button type="button" mat-button [disabled]="identityPage()===0" (click)="getIdentities(identityPage()-1)">Previous</button><span>Page {{identityPage()+1}} of {{identityPages()}}</span><button type="button" mat-button [disabled]="identityPage()+1>=identityPages()" (click)="getIdentities(identityPage()+1)">Next</button></div>
+        }
+      </article>
+
+      @if (identity(); as item) {
+        <article class="panel tracking-panel">
+          <h3>Inventory trace: {{item.code}}</h3>
+          <form (ngSubmit)="move(p,item)" #moveFields="ngForm">
+            <div class="tracking-fields">
+              <label>Movement<select name="trackedOperation" [(ngModel)]="operation"><option value="IN">Stock in</option><option value="OUT">Stock out</option><option value="TRANSFER">Transfer</option></select></label>
+              <label>Warehouse<input name="trackedWarehouse" required maxlength="80" [(ngModel)]="warehouse"></label>
+              @if (operation === 'TRANSFER') { <label>Destination warehouse<input name="trackedDestination" required maxlength="80" [(ngModel)]="toWarehouse"></label> }
+              @if (p.trackingMode === 'LOT') { <label>Quantity<input name="trackedQuantity" type="number" required min="1" max="1000000000" step="1" [(ngModel)]="quantity"></label> }
+              <label>Movement reference<input name="trackedReference" required maxlength="80" [(ngModel)]="reference"></label>
+            </div>
+            <button mat-flat-button type="submit" [disabled]="busy() || moveFields.invalid || !p.active">Record tracked movement</button>
+          </form>
+          @if (!traces().length) { <p>No movements for this identity.</p> }
+          @else {
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Tracked stock movements">
+              <table aria-label="Tracked stock movements"><thead><tr><th scope="col">Reference</th><th scope="col">Warehouse</th><th scope="col">Change</th><th scope="col">Ledger ID</th><th scope="col">Date</th></tr></thead>
+                <tbody>@for (row of traces(); track row.ledgerId) { <tr><td>{{row.reference}}</td><td>{{row.warehouse}}</td><td>{{row.quantity > 0 ? '+' : ''}}{{row.quantity | number}}</td><td>{{row.ledgerId}}</td><td>{{row.recordedAt | date:'medium'}}</td></tr> }</tbody>
+              </table>
+            </div>
+            <div class="pager"><button type="button" mat-button [disabled]="tracePage()===0" (click)="getTrace(tracePage()-1)">Previous</button><span>Page {{tracePage()+1}} of {{tracePages()}}</span><button type="button" mat-button [disabled]="tracePage()+1>=tracePages()" (click)="getTrace(tracePage()+1)">Next</button></div>
+          }
+        </article>
+      }
+    }
+  }
+</div>

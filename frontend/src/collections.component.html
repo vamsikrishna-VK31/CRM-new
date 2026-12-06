@@ -1,0 +1,74 @@
+<article class="panel">
+  <div class="table-toolbar">
+    <div>
+      <h2>Outstanding invoices</h2>
+      <small>Balances use recorded payments and posted credits. Aging is based on the invoice due date in IST.</small>
+    </div>
+    <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
+  </div>
+  <div class="collection-filters" role="group" aria-label="Collection filter">
+    <button mat-button type="button" [attr.aria-pressed]="filter() === 'ALL'" (click)="toggle('ALL')">All open balances</button>
+    <button mat-button type="button" [attr.aria-pressed]="filter() === 'OVERDUE'" (click)="toggle('OVERDUE')">Overdue invoices</button>
+    <button mat-button type="button" [attr.aria-pressed]="filter() === 'ACTION_DUE'" (click)="toggle('ACTION_DUE')">Follow-up due</button>
+  </div>
+  @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
+  @if (success()) { <p class="alert" role="status">{{ success() }}</p> }
+  @if (loading()) {
+    <p class="empty" role="status">Loading collections…</p>
+  } @else if (rows().length) {
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable outstanding invoice list">
+      <table>
+        <thead><tr><th scope="col">Invoice / customer</th><th scope="col">Due / age</th><th scope="col">Outstanding</th>
+          <th scope="col">Follow-up</th><th scope="col">Next action</th><th scope="col">Actions</th></tr></thead>
+        <tbody>
+          @for (row of rows(); track row.invoiceId) {
+            <tr>
+              <td><strong>{{ row.invoiceNumber }}</strong><small class="secondary">{{ row.customerName }}</small></td>
+              <td><time [attr.datetime]="row.dueDate">{{ row.dueDate }}</time>
+                <small class="secondary" [class.overdue]="row.daysOverdue > 0">{{ age[row.ageBucket] }}</small></td>
+              <td><strong>{{ row.outstanding | currency:'INR' }}</strong>
+                <small class="secondary">Payments {{ row.paid | currency:'INR' }} · Credits {{ row.credited | currency:'INR' }}</small></td>
+              <td>{{ row.followUp ? stage[row.followUp.status] : 'Open' }}
+                <small class="secondary">{{ row.followUp?.assignee ?? 'Unassigned' }}</small></td>
+              <td>{{ row.followUp?.nextActionDate ?? 'Not scheduled' }}</td>
+              <td><button mat-button type="button" (click)="open(row)"
+                [attr.aria-label]="'Edit follow-up for ' + row.invoiceNumber">Edit follow-up</button></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else if (!error()) { <p class="empty">No outstanding invoices match this filter.</p> }
+  @if (page() > 0 || hasNext()) {
+    <div class="pager">
+      <button mat-button type="button" (click)="move(-1)" [disabled]="loading() || page() === 0">Previous</button>
+      <span>Page {{ page() + 1 }}</span>
+      <button mat-button type="button" (click)="move(1)" [disabled]="loading() || !hasNext()">Next</button>
+    </div>
+  }
+</article>
+@if (editing(); as row) {
+  <div class="modal-backdrop">
+    <section class="panel modal" role="dialog" aria-modal="true" aria-labelledby="collection-edit-title"
+        cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="collection-edit-title">Follow-up for {{ row.invoiceNumber }}</h2>
+      <p>Record an internal follow-up. This does not contact the customer or change the invoice balance.</p>
+      <form #followupForm="ngForm" (ngSubmit)="save()">
+        <div class="fields">
+          <label>Status<select cdkFocusInitial name="status" required [(ngModel)]="status">
+            @for (stage of stages; track stage[0]) { <option [value]="stage[0]">{{ stage[1] }}</option> }
+          </select></label>
+          <label>Assignee username<input name="assignee" maxlength="80" [(ngModel)]="assignee"
+            placeholder="Optional finance account"></label>
+          <label>Next action date<input type="date" name="nextActionDate" [(ngModel)]="nextActionDate"></label>
+        </div>
+        <label>Latest contact note<textarea name="note" rows="4" maxlength="2000" [(ngModel)]="note"></textarea></label>
+        @if (editError()) { <p class="error alert" role="alert">{{ editError() }}</p> }
+        <div class="form-actions">
+          <button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="saving() || followupForm.invalid">{{ saving() ? 'Saving…' : 'Save follow-up' }}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+}

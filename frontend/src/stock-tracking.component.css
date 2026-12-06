@@ -1,0 +1,12 @@
+.tracking-layout {display:grid;gap:1rem;min-width:0}
+.tracking-panel {display:grid;gap:.85rem;padding:1.15rem;min-width:0}
+.tracking-panel :is(h2,h3,h4,p) {margin:0}
+.tracking-panel form {display:grid;gap:.75rem}
+.tracking-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.75rem}
+.tracking-panel label {display:grid;align-content:start;gap:.3rem;min-width:0}
+.tracking-panel :is(input,select) {width:100%;min-width:0}
+.tracking-panel button {justify-self:start}
+.tracking-row,.tracking-identities {display:flex;flex-wrap:wrap;align-items:flex-end;gap:.7rem}
+.tracking-identities {padding:0;margin:0;list-style:none}
+.tracking-identities li {display:grid;gap:.3rem}
+.tracking-panel td {overflow-wrap:anywhere}

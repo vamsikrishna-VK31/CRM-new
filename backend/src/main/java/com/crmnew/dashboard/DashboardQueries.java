@@ -28,6 +28,16 @@ public class DashboardQueries {
                 """, Sale.class).setParameter("start", start).setParameter("end", end).getResultList();
     }
 
+    record Credit(long productId, String reference, long quantity, BigDecimal subtotal, BigDecimal productCost, Instant at) {}
+    List<Credit> creditsBetween(Instant start, Instant end) {
+        return entityManager.createQuery("""
+                select r.productId,r.reference,r.quantity,r.subtotal,r.productCost,r.recordedAt
+                from SalesReturn r where r.recordedAt >= :start and r.recordedAt < :end
+                """, Object[].class).setParameter("start",start).setParameter("end",end).getResultList().stream()
+                .map(r->new Credit(((Number)r[0]).longValue(),(String)r[1],((Number)r[2]).longValue(),
+                        (BigDecimal)r[3],(BigDecimal)r[4],(Instant)r[5])).toList();
+    }
+
     List<Payment> receiptsBetween(Instant start, Instant end) {
         return entityManager.createQuery("""
                 select p from Payment p where p.recordedAt >= :start and p.recordedAt < :end
@@ -68,8 +78,8 @@ public class DashboardQueries {
     record CustomerBalance(long customerId, BigDecimal amount) {}
     List<CustomerBalance> debtors() {
         return entityManager.createQuery("""
-                select s.customerId,sum(s.total-s.paid) from Sale s where s.total>s.paid
-                group by s.customerId order by sum(s.total-s.paid) desc,s.customerId asc
+                select s.customerId,sum(s.total-s.paid-s.credited) from Sale s where s.total>s.paid+s.credited
+                group by s.customerId order by sum(s.total-s.paid-s.credited) desc,s.customerId asc
                 """, Object[].class).setMaxResults(8).getResultList().stream()
                 .map(r -> new CustomerBalance(((Number) r[0]).longValue(), (BigDecimal) r[1])).toList();
     }

@@ -19,6 +19,7 @@ final class InvoicePdf {
             case OPEN -> "Open";
             case PART_PAID -> "Part paid";
             case PAID -> "Paid";
+            case CREDITED -> "Settled with credit";
         };
         return ReportFiles.documentPdf("Invoice " + number,
                 "Internal invoice copy. Not a GST e-invoice or an IRN document.", List.of(
@@ -32,6 +33,7 @@ final class InvoicePdf {
                         "Tax: " + amount(invoice.tax()),
                         "Gross total: " + amount(invoice.total()),
                         "Recorded payments: " + amount(invoice.paid()),
+                        "Posted credits: " + amount(invoice.credited()),
                         "Outstanding balance: " + amount(invoice.outstanding()),
                         "Payment status: " + status
                 ));

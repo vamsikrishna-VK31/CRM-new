@@ -238,3 +238,17 @@ h1,h2,p{margin:0}h1{font-size:clamp(1.55rem,3vw,2.15rem);font-weight:750;letter-
 .contact-actions .contact-delete .mdc-button__label{color:var(--danger)}
 .contact-table .status{justify-self:start}
 @media(max-width:510px){.priority-links button:last-child:nth-child(odd){grid-column:1/-1}}
+.contact-saved-tools{margin-bottom:13px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--canvas)}
+.contact-saved-tools summary{cursor:pointer;color:var(--accent);font-size:.81rem;font-weight:730}
+.contact-saved-tools summary .status{margin-inline-start:6px}
+.contact-saved-tools crm-contact-views{margin:8px 0 0}
+.contact-saved-tools label{color:var(--muted);display:grid;gap:3px;font-size:.73rem;font-weight:650}
+.contact-saved-tools input,.contact-saved-tools select{width:100%;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink)}
+.contact-detail-views{display:flex;flex-wrap:wrap;gap:4px;width:fit-content;max-width:100%;margin:0 0 12px;padding:4px;border-radius:9px;background:var(--accent-soft)}
+.contact-detail-views button{color:var(--muted);padding:5px 10px;border-radius:7px;font-size:.77rem}
+.contact-detail-views button[aria-pressed=true]{background:var(--surface);color:var(--accent);box-shadow:var(--shadow);font-weight:750}
+.session-restore{display:grid;place-items:center;min-height:100dvh;padding:16px;background:#f2f5fc;color:#111e39}
+.session-restore.dark-login{background:#10192c;color:#edf3ff}
+.session-restore-card{display:flex;align-items:center;gap:12px;padding:18px;border:1px solid #ccd9ef;border-radius:14px;background:#fff;box-shadow:0 10px 24px #16315b0c}
+.session-restore.dark-login .session-restore-card{border-color:#314460;background:#17233a}
+.session-restore-card p{color:#526585;font-size:.82rem}.session-restore.dark-login .session-restore-card p{color:#aabbd8}

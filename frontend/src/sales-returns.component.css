@@ -1,0 +1,12 @@
+:host { display: block; min-width: 0; }
+.return-toolbar small, td small, label small { color: var(--muted, #475569); }
+.return-actions { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: flex-end; }
+.return-hint { margin: .75rem 0 .25rem; color: var(--muted, #475569); font-size: .85rem; }
+.return-modal > p { margin-top: .45rem; font-size: .9rem; color: var(--muted, #475569); }
+.return-modal form { margin-top: 1rem; }
+.return-modal .receipt-check { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; font-weight: 500; gap: .55rem; }
+.return-modal .receipt-check input { margin: 0; width: 1rem; }
+.return-notice { color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: .65rem; padding: .6rem .8rem; margin-bottom: .7rem; }
+.return-reason { white-space: normal; min-width: 15ch; max-width: 34ch; overflow-wrap: anywhere; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+@media(max-width:600px) { .return-toolbar { flex-direction: column; align-items: stretch; } .return-actions { justify-content: flex-start; } }

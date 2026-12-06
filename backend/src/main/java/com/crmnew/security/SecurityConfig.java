@@ -33,7 +33,7 @@ public class SecurityConfig {
 
     @Bean JwtEncoder encoder(SecretKeySpec key) { return new NimbusJwtEncoder(new ImmutableSecret<>(key)); }
 
-    @Bean JwtDecoder decoder(SecretKeySpec key, AccountService accounts) {
+    @Bean JwtDecoder decoder(SecretKeySpec key, AccountService accounts, SessionService sessions) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
         var issuerAndTime = JwtValidators.createDefaultWithIssuer(ISSUER);
         decoder.setJwtValidator(jwt -> {
@@ -44,7 +44,8 @@ public class SecurityConfig {
                     && jwt.getExpiresAt() != null && version instanceof Number number
                     && accounts.lookup(jwt.getSubject()).filter(account -> account.enabled()
                         && account.version() == number.longValue()
-                        && account.role().scope().equals(jwt.getClaims().get("scope"))).isPresent()) {
+                        && account.role().scope().equals(jwt.getClaims().get("scope"))).isPresent()
+                    && sessions.valid(jwt.getClaimAsString("sid"), jwt.getSubject(), number.longValue())) {
                 return OAuth2TokenValidatorResult.success();
             }
             return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Invalid account access", null));
@@ -53,14 +54,19 @@ public class SecurityConfig {
     }
 
     @Bean SecurityFilterChain filter(HttpSecurity http) throws Exception {
-        // No cookie or HTTP session authenticates API writes; all use explicit bearer headers.
+        // Business API writes require a bearer header. The two cookie endpoints enforce SameSite Strict
+        // and a non-simple browser header; no cross-origin CORS configuration exposes either endpoint.
         return http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                     .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                     .requestMatchers("/api/admin/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasAuthority(ADMIN)
                     .requestMatchers("/api/reports/employees", "/api/reports/employees/export").hasAnyAuthority(ADMIN, OWNER, MANAGER)
+                    .requestMatchers(HttpMethod.POST, "/api/sales-returns").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.GET, "/api/sales-returns/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers("/api/collections/**", "/api/analytics/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers("/api/dashboard/**", "/api/reports/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers("/api/employees/**", "/api/notifications/**").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers(HttpMethod.GET, "/api/search").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)

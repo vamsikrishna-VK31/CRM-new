@@ -7,11 +7,11 @@ import { A11yModule } from '@angular/cdk/a11y';
 import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
 
-type InvoiceStatus = 'OPEN' | 'PART_PAID' | 'PAID';
+type InvoiceStatus = 'OPEN' | 'PART_PAID' | 'PAID' | 'CREDITED';
 type Invoice = {
   id: number; number: string; saleId: number; saleReference: string; customerId: number;
   issuedDate: string; dueDate: string; subtotal: number; tax: number; total: number;
-  paid: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
+  paid: number; credited: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
 };
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type SaleChoice = { id: number; reference: string; total: number; paid: number };
@@ -146,7 +146,7 @@ export class InvoicesComponent implements OnChanges {
 
   label(invoice: Invoice): string {
     if (invoice.overdue) return 'Overdue';
-    return { OPEN: 'Open', PART_PAID: 'Part paid', PAID: 'Paid' }[invoice.status];
+    return { OPEN: 'Open', PART_PAID: 'Part paid', PAID: 'Paid', CREDITED: 'Settled with credit' }[invoice.status];
   }
 
   private headers(): HttpHeaders {

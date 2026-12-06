@@ -10,10 +10,13 @@ const paths: Record<string, string> = {
   tasks: 'M9 4H6a2 2 0 0 0-2 2v14h16V6a2 2 0 0 0-2-2h-3 M9 2h6v5H9z M8 13l2 2 5-5',
   box: 'M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z M3.5 7.5l8.5 4.6 8.5-4.6 M12 12.1V21 M8 5.2l8.5 4.6',
   stock: 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4',
+  tracking: 'M3 8V4h4 M17 4h4v4 M21 16v4h-4 M7 20H3v-4 M7 8v8 M10 8v8 M13 8v8 M17 8v8',
   warehouse: 'M3 21V10l9-7 9 7v11H3z M8 21V11h8v10 M8 15h8 M8 18h8',
   truck: 'M3 5h12v12H3z M15 9h3l3 4v4h-6 M7 21h.01 M17 21h.01',
   wallet: 'M3 6h17v14H3z M3 6l13-3 1 3 M16 11h5v5h-5z M17.7 13.5h.01',
   note: 'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 17h7',
+  returns: 'M3 9h13a4 4 0 0 1 0 8h-3 M8 4L3 9l5 5',
+  collection: 'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h4 M15 16l1.5 1.5L19 15',
   receipt: 'M5 3l2 2 2-2 3 2 3-2 2 2 2-2v18l-2-2-2 2-3-2-3 2-2-2-2 2z M8 10h8 M8 15h8',
   budget: 'M4 5h16v14H4z M4 10h16 M9 10v9 M15 10v9',
   bell: 'M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8 M10 20a2 2 0 0 0 4 0',
@@ -28,8 +31,8 @@ const paths: Record<string, string> = {
 };
 const sections: Record<string,string> = {
   Dashboard:'grid', 'Business Intelligence':'chart', Leads:'leads', Customers:'people', Sales:'cart',
-  'Order Pipeline':'pipeline', Tasks:'tasks', Products:'box', Inventory:'stock', Warehouses:'warehouse',
-  Purchases:'truck', Employees:'people', Payments:'wallet', Invoices:'note', Expenses:'receipt',
+  'Order Pipeline':'pipeline', Tasks:'tasks', Products:'box', Inventory:'stock', Warehouses:'warehouse', 'Stock Tracking':'tracking',
+  Purchases:'truck', Employees:'people', Payments:'wallet', Collections:'collection', 'Sales Returns':'returns', Invoices:'note', Expenses:'receipt',
   Budgets:'budget', 'Profit Analytics':'chart', Reports:'note', Notifications:'bell', Administration:'shield',
 };
 

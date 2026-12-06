@@ -1,0 +1,102 @@
+<section class="analytics">
+ <header class="panel analytics-period">
+  <div><span class="eyebrow">FINANCE INTELLIGENCE</span>
+   <h2>{{profitMode()?'Profit and margins':'Business performance'}}</h2>
+   @if(overview();as result){<p>{{result.period.from | date:'d MMM y':'+0000'}} to {{result.period.through | date:'d MMM y':'+0000'}} · closed calendar days (IST)</p>}
+   @else {<p>Financial measures from posted CRM records.</p>}
+  </div>
+  <div class="analytics-options" aria-label="Analysis period" role="group">
+   @for(option of dayOptions;track option){
+    <button type="button" mat-stroked-button [attr.aria-pressed]="days()===option" [disabled]="loading()&&days()===option" (click)="changeDays(option)">{{option}} days</button>
+   }
+  </div>
+ </header>
+ @if(loading()){<p class="panel analytics-status" role="status">Loading analytics…</p>}
+ @if(error()){<div class="panel analytics-status"><p role="alert" class="error">{{error()}}</p><button type="button" mat-button (click)="changeDays(days())">Retry</button></div>}
+ @if(overview();as view){
+  <div class="analytics-metrics">
+   <article class="panel metric"><p>Net sales</p><strong>{{view.totals.netSales | currency:'INR'}}</strong><small>Posted revenue less non-cash sale credits; excludes tax</small></article>
+   <article class="panel metric"><p>Gross profit</p><strong>{{view.totals.grossProfit | currency:'INR'}}</strong>
+    <small>@if(view.totals.grossMarginPct===null){Margin unavailable when net sales are not positive} @else {Gross margin: {{view.totals.grossMarginPct | number:'1.0-1'}}%}</small></article>
+   <article class="panel metric"><p>Operating profit</p><strong>{{view.totals.operatingProfit | currency:'INR'}}</strong><small>Gross profit less booked operating expenses</small></article>
+   <article class="panel metric"><p>Booked operating expenses</p><strong>{{view.totals.bookedExpenses | currency:'INR'}}</strong><small>Expense dates, not payment dates</small></article>
+  </div>
+  @if(!profitMode()){
+   <article class="panel analytics-insights">
+    <div><span class="eyebrow">PERIOD COMPARISON</span><h2>What changed?</h2>
+     <p>Compared to {{view.previousPeriod.from | date:'d MMM y':'+0000'}} through {{view.previousPeriod.through | date:'d MMM y':'+0000'}}.</p>
+    </div>
+    <ul class="analytics-facts">
+     <li><strong>Net sales</strong> {{view.previous.netSales | currency:'INR'}} → {{view.totals.netSales | currency:'INR'}}
+      @if(revenueChange() !== null){<small>({{revenueChange() | number:'1.0-1'}}%)</small>}
+      @else {<small>Percentage unavailable without positive prior net sales.</small>}</li>
+     <li><strong>Operating profit</strong> {{view.previous.operatingProfit | currency:'INR'}} → {{view.totals.operatingProfit | currency:'INR'}}</li>
+     <li><strong>Posted sales</strong> {{view.previous.postedSales | number}} → {{view.totals.postedSales | number}}</li>
+    </ul>
+   </article>
+  }
+  <div class="analytics-charts">
+   <article class="panel analytics-chart">
+    <h2>Sales and profit</h2><p class="muted">Net sales, gross profit, and operating profit by posting date.</p>
+    <crm-dashboard-chart [labels]="labels()" [series]="profitSeries()" [dark]="dark()" type="line"/>
+    <details class="analytics-details"><summary>View daily profit data</summary>
+     <div class="table-scroll" tabindex="0" aria-label="Daily profit data">
+      <table><caption class="analytics-visually-hidden">Daily profit data</caption><thead><tr><th scope="col">Date</th><th scope="col">Net sales</th><th scope="col">Gross profit</th><th scope="col">Operating profit</th></tr></thead>
+       <tbody>@for(p of data();track p.date){<tr><td>{{p.date}}</td><td>{{p.netSales | currency:'INR'}}</td><td>{{p.grossProfit | currency:'INR'}}</td><td>{{p.operatingProfit | currency:'INR'}}</td></tr>}</tbody>
+      </table>
+     </div>
+    </details>
+   </article>
+   <article class="panel analytics-chart">
+    <h2>Recorded receipts vs. booked expenses</h2>
+    <p class="muted">Customer payments vs. operating expenses booked on each date. Not a bank cash-flow statement.</p>
+    <crm-dashboard-chart [labels]="labels()" [series]="cashSeries()" [dark]="dark()" type="bar"/>
+    <details class="analytics-details"><summary>View daily receipts and expense data</summary>
+     <div class="table-scroll" tabindex="0" aria-label="Daily receipts and expense data">
+      <table><caption class="analytics-visually-hidden">Daily receipts and expense data</caption><thead><tr><th scope="col">Date</th><th scope="col">Recorded receipts</th><th scope="col">Booked expenses</th></tr></thead>
+       <tbody>@for(p of data();track p.date){<tr><td>{{p.date}}</td><td>{{p.recordedReceipts | currency:'INR'}}</td><td>{{p.bookedExpenses | currency:'INR'}}</td></tr>}</tbody>
+      </table>
+     </div>
+    </details>
+   </article>
+  </div>
+  <article class="panel analytics-dimensions">
+   <div class="table-toolbar analytics-flex"><div><h2>Profitability by {{dimension()==='products'?'product':'customer'}}</h2>
+     <p class="muted">Up to 12 ranked by gross profit. Operating expenses are not allocated to these records.</p></div>
+    <div class="analytics-options" role="group" aria-label="Profitability dimension">
+     <button type="button" mat-stroked-button [attr.aria-pressed]="dimension()==='products'" (click)="dimension.set('products')">Products</button>
+     <button type="button" mat-stroked-button [attr.aria-pressed]="dimension()==='customers'" (click)="dimension.set('customers')">Customers</button>
+    </div>
+   </div>
+   @if(rows().length){
+    <div class="table-scroll" tabindex="0" [attr.aria-label]="'Profitability by ' + dimension()">
+     <table><caption class="analytics-visually-hidden">Profitability by {{dimension()}}</caption><thead><tr>
+      <th scope="col">{{dimension()==='products'?'Product':'Customer'}}</th><th scope="col">Net sales</th><th scope="col">Net cost</th><th scope="col">Gross profit</th><th scope="col">Gross margin</th>
+     </tr></thead><tbody>@for(row of rows();track row.id){<tr>
+      <td><strong>{{row.label}}</strong>@if(row.code){<small class="analytics-row-detail">{{row.code}}</small>}</td>
+      <td>{{row.netSales | currency:'INR'}}</td><td>{{row.netCost | currency:'INR'}}</td><td>{{row.grossProfit | currency:'INR'}}</td>
+      <td>@if(row.grossMarginPct===null){<span aria-label="Not available">—</span>}@else{ {{row.grossMarginPct | number:'1.0-1'}}% }</td>
+     </tr>}</tbody></table>
+    </div>
+   } @else { <div class="empty">No posted sales or credits in this period.</div> }
+  </article>
+  <article class="panel">
+   <span class="eyebrow">PLANNING ESTIMATE</span><h2>{{view.forecast.month + '-01' | date:'MMMM y':'+0000'}} projection</h2>
+   <p>{{view.forecast.method}}</p>
+   @if(view.forecast.reason){<p role="status">{{view.forecast.reason}}</p>}
+   @else {
+    <div class="analytics-forecast">
+     <div><p>Estimated net sales</p><strong>{{view.forecast.netSales | currency:'INR'}}</strong></div>
+     <div><p>Estimated operating profit</p><strong>{{view.forecast.operatingProfit | currency:'INR'}}</strong></div>
+    </div>
+   }
+   <details class="analytics-details"><summary>View months used for this estimate</summary>
+    <div class="table-scroll" tabindex="0" aria-label="Forecast inputs"><table>
+     <caption class="analytics-visually-hidden">Forecast inputs</caption>
+     <thead><tr><th scope="col">Month</th><th scope="col">Net sales</th><th scope="col">Operating profit</th><th scope="col">Posted sales</th></tr></thead>
+     <tbody>@for(m of view.forecast.sample;track m.month){<tr><td>{{m.month + '-01' | date:'MMMM y':'+0000'}}</td><td>{{m.netSales | currency:'INR'}}</td><td>{{m.operatingProfit | currency:'INR'}}</td><td>{{m.postedSales | number}}</td></tr>}</tbody>
+    </table></div>
+   </details>
+  </article>
+ }
+</section>

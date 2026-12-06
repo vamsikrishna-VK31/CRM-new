@@ -27,12 +27,15 @@ class AccountService {
     private final PasswordEncoder encoder;
     private final AccessAuditRepository audit;
     private final String bootstrapHash;
+    private final long bootstrapVersion;
 
-    AccountService(AccountRepository accounts, AccessAuditRepository audit, PasswordEncoder encoder, @Value("${crm.admin-password}") String password) {
+    AccountService(AccountRepository accounts, AccessAuditRepository audit, PasswordEncoder encoder, @Value("${crm.admin-password}") String password,
+                   @Value("${crm.bootstrap-version:0}") long bootstrapVersion) {
         this.accounts = accounts;
         this.audit = audit;
         this.encoder = encoder;
         this.bootstrapHash = encoder.encode(requirePassword(password));
+        this.bootstrapVersion = bootstrapVersion;
     }
 
     static String canonical(String name) { return name.strip().toLowerCase(Locale.ROOT); }
@@ -48,7 +51,7 @@ class AccountService {
     @Transactional(readOnly = true)
     Optional<Credentials> lookup(String username) {
         if ("admin".equals(username)) {
-            return Optional.of(new Credentials("admin", bootstrapHash, AccountRole.SUPER_ADMIN, 0, true));
+            return Optional.of(new Credentials("admin", bootstrapHash, AccountRole.SUPER_ADMIN, bootstrapVersion, true));
         }
         return accounts.findByUsername(username).map(a ->
                 new Credentials(a.username, a.passwordHash, a.role, a.version, a.enabled));

@@ -7,6 +7,8 @@ import {provideStore} from '@ngrx/store';
 import {A11yModule} from '@angular/cdk/a11y';
 import {WorkspaceIcon} from './workspace-icon';
 import {DashboardComponent} from './dashboard.component';
+import {AnalyticsComponent} from './analytics.component';
+import {SessionClient,SessionInfo} from './session-client';
 import {PurchasesComponent} from './purchases.component';
 import {ReportsComponent} from './reports.component';
 import {AccountsComponent} from './accounts.component';
@@ -14,6 +16,12 @@ import {TasksComponent} from './tasks.component';
 import {InvoicesComponent} from './invoices.component';
 import {LeadBoardComponent} from './lead-board.component';
 import {CustomerTimelineComponent} from './customer-timeline.component';
+import {ContactWorkComponent} from './contact-work.component';
+import {ContactViewsComponent,ContactFilter} from './contact-views.component';
+import {contactDirectoryPath,ContactKind} from './contact-directory-path';
+import {CollectionsComponent} from './collections.component';
+import {SalesReturnsComponent} from './sales-returns.component';
+import {StockTrackingComponent} from './stock-tracking.component';
 import {ConvertLeadComponent} from './convert-lead.component';
 import {GlobalSearchComponent} from './global-search.component';
 import {OrderPipelineComponent} from './order-pipeline.component';
@@ -22,15 +30,21 @@ import {EmployeesComponent} from './employees.component';
 import {WarehousesComponent} from './warehouses.component';
 import {NotificationsComponent} from './notifications.component';
 import {readPreference, writePreference} from './workspace-preferences';
-import {canApproveSalesOrders,canIssueInvoices,canManageCatalog,canPostSales,canRecordPayments,isWorkspaceVisible,startingWorkspace} from './workspace-access';
+import {canApproveSalesOrders,canIssueInvoices,canManageCatalog,canPostSales,canPostSalesReturns,canRecordPayments,isWorkspaceVisible,startingWorkspace} from './workspace-access';
 import {CatalogComponent} from './catalog.component';
 import {SalesComponent} from './sales.component';
 import {ExpensesComponent} from './expenses.component';
 type Contact={id?:number;version?:number;name:string;company?:string;email?:string;phone?:string;source?:string;priority?:string;assignee?:string;gstNumber?:string;address?:string;segment?:string;rating?:number;stage?:string;notes?:string;followUp?:string};
 type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
-@Component({selector:'crm-root',imports:[FormsModule,MatButtonModule,A11yModule,WorkspaceIcon,CatalogComponent,SalesComponent,ExpensesComponent,DashboardComponent,PurchasesComponent,ReportsComponent,AccountsComponent,TasksComponent,InvoicesComponent,LeadBoardComponent,EmployeesComponent,WarehousesComponent,NotificationsComponent,CustomerTimelineComponent,ConvertLeadComponent,GlobalSearchComponent,OrderPipelineComponent,BudgetsComponent],template:`
-@if(!token()){
-<main class="login" [class.dark-login]="dark()"><div class="login-story"><div class="brand"><span class="brandmark">C</span> CRM-New</div><div><span class="eyebrow">BUSINESS WORKSPACE</span><h1>One workspace. A better way to run your business.</h1><p>Manage relationships, sales, operations and finances in a unified platform.</p></div><small>CRM-New · Business management</small></div><div class="login-body"><form (ngSubmit)="login()"><span class="eyebrow">SECURE ACCESS</span><h1>Welcome back</h1><p>Sign in to your business account.</p><label>Username<input name="user" autocomplete="username" [(ngModel)]="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Signing in…':'Sign in'}}</button>@if(error()){<p class="error" role="alert">{{error()}}</p>}</form></div></main>
+@Component({selector:'crm-root',imports:[FormsModule,MatButtonModule,A11yModule,WorkspaceIcon,CatalogComponent,SalesComponent,ExpensesComponent,DashboardComponent,PurchasesComponent,ReportsComponent,AccountsComponent,TasksComponent,InvoicesComponent,LeadBoardComponent,EmployeesComponent,WarehousesComponent,NotificationsComponent,CustomerTimelineComponent,ConvertLeadComponent,GlobalSearchComponent,OrderPipelineComponent,BudgetsComponent,ContactWorkComponent,ContactViewsComponent,CollectionsComponent,AnalyticsComponent,SalesReturnsComponent,StockTrackingComponent],template:`
+@if(!authReady()){
+ <main class="session-restore" [class.dark-login]="dark()"><div class="session-restore-card" role="status" aria-live="polite">
+  <span class="brandmark" aria-hidden="true">C</span><div><b>CRM-New</b><p>Restoring your workspace…</p></div>
+ </div></main>
+}@else if(!token()){
+<main class="login" [class.dark-login]="dark()"><div class="login-story"><div class="brand"><span class="brandmark">C</span> CRM-New</div><div><span class="eyebrow">BUSINESS WORKSPACE</span><h1>One workspace. A better way to run your business.</h1><p>Manage relationships, sales, operations and finances in a unified platform.</p></div><small>CRM-New · Business management</small></div><div class="login-body"><form (ngSubmit)="login()"><span class="eyebrow">SECURE ACCESS</span><h1>Welcome back</h1><p>Sign in to your business account.</p><label>Username<input name="user" autocomplete="username" [(ngModel)]="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label><button mat-flat-button type="submit" [disabled]="loginBusy()||logoutPending()">{{loginBusy()?'Signing in…':'Sign in'}}</button>
+ @if(authError()){<p class="error" role="alert">{{authError()}}</p>}
+ @if(logoutUnconfirmed()){<button mat-button type="button" (click)="logout()" [disabled]="logoutPending()">{{logoutPending()?'Retrying…':'Retry server sign-out'}}</button>}</form></div></main>
 } @else {
 <div class="shell" [class.dark]="dark()" (keydown.escape)="closeMobile(true)" [class.compact]="compact()" [class.mobile-open]="mobile()">
 @if(!mobile()&&!notificationsOpen()&&!timeline()&&!searchOpen()){<a class="skip-link" href="#workspace-content" (click)="skip($event)">Skip to main content</a>}
@@ -43,7 +57,7 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
  <button id="mobile-menu-trigger" class="icon-button mobile-toggle" aria-label="Open sidebar" aria-controls="sidebar-links" [attr.aria-expanded]="mobile()" (click)="openMobile()"><crm-workspace-icon name="menu"/></button>
  <div class="crumb"><span>Workspace</span> <span aria-hidden="true">/</span> <b>{{selected()}}</b></div>
  <crm-global-search [token]="token()" (openWorkspace)="select($event,true)"/>
- @if(notificationsAccessible()&&selected()!=='Notifications'){<button id="notification-trigger" class="icon-button" aria-label="Open notifications" aria-controls="notifications-drawer" [attr.aria-expanded]="notificationsOpen()" (click)="notificationsOpen.set(true)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 20a2 2 0 0 0 4 0"/></svg></button>}<button class="icon-button" [attr.aria-label]="dark()?'Switch to light mode':'Switch to dark mode'" (click)="toggleTheme()"><crm-workspace-icon [name]="dark()?'sun':'moon'"/></button><span class="workspace-user"><span class="avatar" aria-hidden="true">{{initials(userLabel())}}</span><span class="username-label">{{userLabel()}}</span></span><button class="signout" mat-button (click)="logout()">Sign out</button>
+ @if(notificationsAccessible()&&selected()!=='Notifications'){<button id="notification-trigger" class="icon-button" aria-label="Open notifications" aria-controls="notifications-drawer" [attr.aria-expanded]="notificationsOpen()" (click)="notificationsOpen.set(true)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8M10 20a2 2 0 0 0 4 0"/></svg></button>}<button class="icon-button" [attr.aria-label]="dark()?'Switch to light mode':'Switch to dark mode'" (click)="toggleTheme()"><crm-workspace-icon [name]="dark()?'sun':'moon'"/></button><span class="workspace-user"><span class="avatar" aria-hidden="true">{{initials(userLabel())}}</span><span class="username-label">{{userLabel()}}</span></span><button class="signout" mat-button (click)="logout()" [disabled]="logoutPending()">Sign out</button>
 </header>
 <section id="workspace-content" tabindex="-1" class="content" [attr.inert]="searchOpen()?'':null">
 @if(selected()!=='Dashboard'){
@@ -53,10 +67,16 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
 }
 @if(selected()==='Dashboard'){
  <crm-owner-dashboard [token]="token()" [dark]="dark()" [role]="role()" (selectWorkspace)="select($event,true)"/>
+} @else if(selected()==='Business Intelligence'||selected()==='Profit Analytics'){
+ <crm-analytics [token]="token()" [profitMode]="selected()==='Profit Analytics'" [dark]="dark()"/>
 } @else if(isContact()){
-@if(selected()==='Leads'){<div class="lead-view-controls" role="group" aria-label="Lead workspace view"><button [attr.aria-pressed]="leadView()==='list'" (click)="setLeadView('list')">List</button><button [attr.aria-pressed]="leadView()==='board'" (click)="setLeadView('board')">Board</button></div>@if(leadView()==='board'){<span class="lead-view-hint muted">Use List view to convert a lead to a customer.</span>}}
+@if(selected()==='Leads'){<div class="lead-view-controls" role="group" aria-label="Lead workspace view"><button [attr.aria-pressed]="leadView()==='list'" (click)="setLeadView('list')">List</button><button [attr.aria-pressed]="leadView()==='board'" (click)="setLeadView('board')">Board</button></div>@if(leadView()==='board'){<span class="lead-view-hint muted">Use List view to convert leads or access notes, tags, and saved views.</span>}}
 @if(selected()==='Leads'&&leadView()==='board'){<crm-lead-board [token]="token()"/>}@else{
 <article class="panel contact-directory">
+ <details class="contact-saved-tools">
+  <summary>Filters &amp; saved views @if(hasContactFilter()){<span class="status">Filter active</span>}</summary>
+  <crm-contact-views [token]="token()" [kind]="contactKind()" (filterChange)="setContactFilter($event)"/>
+ </details>
  <div class="table-toolbar directory-toolbar">
   <div><h2>{{selected()}} directory</h2><small>{{total()}} records</small></div>
   <div class="directory-tools">
@@ -68,7 +88,7 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
  </div>
  @if(loading()){<div class="empty" role="status">Loading records…</div>}
  @else if(error() && !editing() && !records().length){<div class="empty"><b>Records could not be loaded.</b><button mat-button (click)="load()">Try again</button></div>}
- @else if(records().length===0){<div class="empty"><span class="empty-icon"><crm-workspace-icon [name]="selected()"/></span><b>No records available</b><button mat-button (click)="open()">Create record</button></div>}
+ @else if(records().length===0){<div class="empty"><span class="empty-icon"><crm-workspace-icon [name]="selected()"/></span><b>{{hasContactFilter()?'No records match these filters.':'No records available'}}</b>@if(!hasContactFilter()){<button mat-button (click)="open()">Create record</button>}</div>}
  @else if(!visibleRecords().length){<div class="empty" role="status"><b>No matches on this page.</b><button mat-button (click)="recordQuery.set('')">Clear filter</button></div>}
  @else{
  <div class="table-scroll contact-scroll" tabindex="0" [attr.aria-label]="selected()+' directory'">
@@ -82,6 +102,7 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
    <td role="cell" [attr.data-title]="selected()==='Leads'?'Stage':'Segment'"><span class="status" [class.won]="record.stage==='WON'" [class.lost]="record.stage==='LOST'">{{selected()==='Leads'?stageLabel(record.stage):record.segment||'—'}}</span></td>
    <td role="cell" class="contact-actions">
   @if(record.id != null){
+    @if(selected()==='Leads'){<button mat-button [id]="'contact-work-'+record.id" [attr.aria-label]="'Notes and tags for '+record.name" (click)="showContactWork(record.id,record.name,'contact-work-'+record.id)">Notes &amp; tags</button>}
     @if(selected()==='Customers'){
       <button mat-button [id]="'contact-timeline-'+record.id" [attr.aria-label]="'Timeline for '+record.name" (click)="showTimeline(record.id,record.name,'contact-timeline-'+record.id)">Timeline</button>
     }@else if (convertedLeads().get(record.id);as customerId){
@@ -93,7 +114,7 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
   <button mat-button (click)="open(record)" [attr.aria-label]="'Edit '+record.name">Edit</button><button mat-button class="contact-delete" (click)="remove(record)" [attr.aria-label]="'Delete '+record.name">Delete</button>
 </td></tr>}</tbody></table></div>}
 <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}} @if(recordQuery()){ · {{visibleRecords().length}} shown on this page }</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()" (click)="move(1)">Next</button></div></article>}
-} @else if(selected()==='Products'){<crm-catalog [token]="token()" [editable]="canManageCatalog(role())"/>} @else if(selected()==='Inventory'){<crm-catalog [token]="token()" [inventory]="true"/>} @else if(selected()==='Sales'){<crm-sales [token]="token()" [canPost]="canPostSales(role())" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Order Pipeline'){<crm-order-pipeline [token]="token()" [canManage]="canPostSales(role())" [canApprove]="canApproveSalesOrders(role())"/>} @else if(selected()==='Payments'){<crm-sales [token]="token()" [payments]="true" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Expenses'){<crm-expenses [token]="token()"/>} @else if(selected()==='Budgets'){<crm-budgets [token]="token()"/>} @else if(selected()==='Purchases'){<crm-purchases [token]="token()"/>} @else if(selected()==='Reports'){<crm-reports [token]="token()" [includeEmployees]="role()!=='ACCOUNTANT'"/>} @else if(selected()==='Administration'&&role()==='SUPER_ADMIN'){<crm-accounts [token]="token()"/>} @else if(selected()==='Tasks'){<crm-tasks [token]="token()"/>} @else if(selected()==='Invoices'){<crm-invoices [token]="token()" [canIssue]="canIssueInvoices(role())"/>} @else if(selected()==='Employees'){<crm-employees [token]="token()"/>} @else if(selected()==='Warehouses'){<crm-warehouses [token]="token()"/>} @else if(selected()==='Notifications'){<crm-notifications [token]="token()"/>} @else {<article class="panel planned-panel"><span class="empty-icon" aria-hidden="true">◇</span><div><span class="eyebrow">NOT CONNECTED</span><h2>{{selected()}} is not available yet</h2><p>This workspace has no connected workflow in this version. Existing CRM records are unaffected.</p><button mat-button (click)="goHome()">Back to workspace</button></div></article>}
+} @else if(selected()==='Products'){<crm-catalog [token]="token()" [editable]="canManageCatalog(role())"/>} @else if(selected()==='Inventory'){<crm-catalog [token]="token()" [inventory]="true"/>} @else if(selected()==='Stock Tracking'){<crm-stock-tracking [token]="token()"/>} @else if(selected()==='Sales'){<crm-sales [token]="token()" [canPost]="canPostSales(role())" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Order Pipeline'){<crm-order-pipeline [token]="token()" [canManage]="canPostSales(role())" [canApprove]="canApproveSalesOrders(role())"/>} @else if(selected()==='Payments'){<crm-sales [token]="token()" [payments]="true" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Sales Returns'){<crm-sales-returns [token]="token()" [canPost]="canPostSalesReturns(role())"/>} @else if(selected()==='Collections'){<crm-collections [token]="token()"/>} @else if(selected()==='Expenses'){<crm-expenses [token]="token()"/>} @else if(selected()==='Budgets'){<crm-budgets [token]="token()"/>} @else if(selected()==='Purchases'){<crm-purchases [token]="token()"/>} @else if(selected()==='Reports'){<crm-reports [token]="token()" [includeEmployees]="role()!=='ACCOUNTANT'"/>} @else if(selected()==='Administration'&&role()==='SUPER_ADMIN'){<crm-accounts [token]="token()"/>} @else if(selected()==='Tasks'){<crm-tasks [token]="token()"/>} @else if(selected()==='Invoices'){<crm-invoices [token]="token()" [canIssue]="canIssueInvoices(role())"/>} @else if(selected()==='Employees'){<crm-employees [token]="token()"/>} @else if(selected()==='Warehouses'){<crm-warehouses [token]="token()"/>} @else if(selected()==='Notifications'){<crm-notifications [token]="token()"/>} @else {<article class="panel planned-panel"><span class="empty-icon" aria-hidden="true">◇</span><div><span class="eyebrow">NOT CONNECTED</span><h2>{{selected()}} is not available yet</h2><p>This workspace has no connected workflow in this version. Existing CRM records are unaffected.</p><button mat-button (click)="goHome()">Back to workspace</button></div></article>}
 </section></main>
 @if(notificationsOpen()){
  <div class="notify-shade" (click)="closeNotifications()" aria-hidden="true"></div>
@@ -105,12 +126,22 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
 }
 @if(timeline();as detail){
   <div class="modal-backdrop">
-    <section class="panel modal contact-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="customer-timeline-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closeTimeline()">
+    <section class="panel modal contact-timeline-modal" role="dialog" aria-modal="true" aria-labelledby="contact-detail-title" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closeTimeline()">
       <div class="table-toolbar">
-        <div><span class="eyebrow">CUSTOMER TIMELINE</span><h2 id="customer-timeline-title">{{detail.label}}</h2></div>
+        <div><span class="eyebrow">{{detail.kind==='customers'?'CUSTOMER PROFILE':'LEAD ACTIVITY'}}</span><h2 id="contact-detail-title">{{detail.label}}</h2></div>
         <button mat-button type="button" cdkFocusInitial (click)="closeTimeline()">Close</button>
       </div>
-      <crm-customer-timeline [token]="token()" [customerId]="detail.customerId"/>
+      @if(detail.kind==='customers'){
+       <div class="contact-detail-views" role="group" aria-label="Customer activity view">
+        <button [attr.aria-pressed]="contactDetailView()==='timeline'" (click)="contactDetailView.set('timeline')">Purchase &amp; payment history</button>
+        <button [attr.aria-pressed]="contactDetailView()==='work'" (click)="contactDetailView.set('work')">Notes &amp; tags</button>
+       </div>
+      }
+      @if(detail.kind==='customers'&&contactDetailView()==='timeline'){
+       <crm-customer-timeline [token]="token()" [customerId]="detail.contactId"/>
+      }@else{
+       <crm-contact-work [token]="token()" [kind]="detail.kind" [contactId]="detail.contactId"/>
+      }
     </section>
   </div>
 }
@@ -119,6 +150,12 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
 }`})
 class App {
  private http=inject(HttpClient);
+ private readonly session=inject(SessionClient);
+ readonly authReady=signal(false);
+ readonly authError=signal('');
+ readonly loginBusy=signal(false);
+ readonly logoutPending=signal(false);
+ readonly logoutUnconfirmed=signal(false);
  token=signal(''); role=signal(''); userLabel=signal('');
  readonly notificationsOpen=signal(false);readonly notificationsAccessible=computed(()=>isWorkspaceVisible(this.role(),'Notifications'));
  readonly leadView=signal<'list'|'board'>(readPreference('lead-view')==='board'?'board':'list');
@@ -126,12 +163,16 @@ class App {
  private readonly globalSearch=viewChild(GlobalSearchComponent);
  readonly searchOpen=computed(()=>this.globalSearch()?.visible()??false);
  readonly conversionNotice=signal('');
- readonly timeline=signal<{customerId:number;label:string;triggerId:string}|null>(null);
+ readonly timeline=signal<{kind:ContactKind;contactId:number;label:string;triggerId:string}|null>(null);
+ readonly contactDetailView=signal<'timeline'|'work'>('timeline');
  readonly convertedLeads=signal<ReadonlyMap<number,number>>(new Map());
- readonly canApproveSalesOrders=canApproveSalesOrders;readonly canIssueInvoices=canIssueInvoices;readonly canManageCatalog=canManageCatalog;readonly canPostSales=canPostSales;readonly canRecordPayments=canRecordPayments; dark=signal(readPreference('theme')==='dark');compact=signal(readPreference('sidebar')==='compact');mobile=signal(false);query=signal('');selected=signal('Dashboard');error=signal('');busy=signal(false);loading=signal(false);editing=signal(false);records=signal<Contact[]>([]);total=signal(0);page=signal(0);draft:Contact={name:''};username='admin';password='';
- groups=[{name:'Overview',items:[{label:'Dashboard'},{label:'Business Intelligence'}]},{name:'Sales & relationships',items:[{label:'Leads'},{label:'Customers'},{label:'Sales'},{label:'Order Pipeline'},{label:'Tasks'}]},{name:'Operations',items:[{label:'Products'},{label:'Inventory'},{label:'Warehouses'},{label:'Purchases'},{label:'Employees'}]},{name:'Finance',items:[{label:'Payments'},{label:'Invoices'},{label:'Expenses'},{label:'Budgets'},{label:'Profit Analytics'},{label:'Reports'}]},{name:'Administration',items:[{label:'Notifications'},{label:'Administration'}]}].map(g=>({...g,items:g.items.map(i=>({...i,live:['Dashboard','Leads','Customers','Sales','Order Pipeline','Products','Inventory','Payments','Expenses','Budgets','Purchases','Reports','Administration','Tasks','Invoices','Employees','Warehouses','Notifications'].includes(i.label)}))}));
+ readonly canApproveSalesOrders=canApproveSalesOrders;readonly canIssueInvoices=canIssueInvoices;readonly canManageCatalog=canManageCatalog;readonly canPostSales=canPostSales;readonly canPostSalesReturns=canPostSalesReturns;readonly canRecordPayments=canRecordPayments; dark=signal(readPreference('theme')==='dark');compact=signal(readPreference('sidebar')==='compact');mobile=signal(false);query=signal('');selected=signal('Dashboard');error=signal('');busy=signal(false);loading=signal(false);editing=signal(false);records=signal<Contact[]>([]);total=signal(0);page=signal(0);draft:Contact={name:''};username='admin';password='';
+ groups=[{name:'Overview',items:[{label:'Dashboard'},{label:'Business Intelligence'}]},{name:'Sales & relationships',items:[{label:'Leads'},{label:'Customers'},{label:'Sales'},{label:'Order Pipeline'},{label:'Tasks'}]},{name:'Operations',items:[{label:'Products'},{label:'Inventory'},{label:'Stock Tracking'},{label:'Warehouses'},{label:'Purchases'},{label:'Employees'}]},{name:'Finance',items:[{label:'Payments'},{label:'Collections'},{label:'Invoices'},{label:'Sales Returns'},{label:'Expenses'},{label:'Budgets'},{label:'Profit Analytics'},{label:'Reports'}]},{name:'Administration',items:[{label:'Notifications'},{label:'Administration'}]}].map(g=>({...g,items:g.items.map(i=>({...i,live:['Dashboard','Business Intelligence','Profit Analytics','Leads','Customers','Sales','Order Pipeline','Products','Inventory','Stock Tracking','Payments','Collections','Sales Returns','Expenses','Budgets','Purchases','Reports','Administration','Tasks','Invoices','Employees','Warehouses','Notifications'].includes(i.label)}))}));
  filtered=computed(()=>{const q=this.query().toLowerCase();return this.groups.map(g=>({...g,items:g.items.filter(i=>isWorkspaceVisible(this.role(),i.label)&&(g.name+' '+i.label).toLowerCase().includes(q))})).filter(g=>g.items.length)});
  readonly recordQuery=signal('');
+ readonly contactFilter=signal<ContactFilter>({});
+ readonly contactKind=computed<ContactKind>(()=>this.selected()==='Leads'?'leads':'customers');
+ readonly hasContactFilter=computed(()=>Object.values(this.contactFilter()).some(value=>!!value?.trim()));
  readonly visibleRecords=computed(()=>{
   const q=this.recordQuery().trim().toLowerCase();const list=this.records();
   return q?list.filter(record=>[record.name,record.company,record.email,record.phone,record.segment,this.stageLabel(record.stage)].some(field=>field?.toLowerCase().includes(q))):list;
@@ -142,7 +183,7 @@ class App {
  fields=computed<Field[]>(()=>[{key:'name',label:'Name'},{key:'company',label:'Company'},{key:'email',label:'Email',type:'email'},{key:'phone',label:'Phone'},...(this.selected()==='Leads'?[{key:'stage',label:'Stage',options:['NEW','CONTACTED','QUALIFIED','PROPOSAL_SENT','NEGOTIATION','WON','LOST']},{key:'source',label:'Source'},{key:'priority',label:'Priority',options:['LOW','MEDIUM','HIGH']},{key:'assignee',label:'Assigned to'},{key:'followUp',label:'Follow-up date',type:'date'}] as Field[]:[{key:'gstNumber',label:'GST number'},{key:'address',label:'Address'},{key:'segment',label:'Segment'},{key:'rating',label:'Rating',type:'number'}] as Field[])]);
  currentGroup=computed(()=>this.groups.find(g=>g.items.some(i=>i.label===this.selected()))?.name??'WORKSPACE');
  description=computed(()=>{
-   const lines:Record<string,string>={Leads:'Organize prospects and decide who to follow up with next.',Customers:'Maintain account details, contacts, and customer notes.',Tasks:'Follow up on leads and customers and track open work.',Products:'Manage catalog pricing, stock labels, and reorder settings.',Inventory:'Track stock entering, leaving, and moving between warehouses.',Warehouses:'Create storage locations and review stock balances by location.',Employees:'Maintain your team directory and attendance records.',Notifications:'Review alerts about stock, collections, and upcoming work.',Sales:'Post sales and record payments against them.','Order Pipeline':'Build quotes, track multiple product lines, and move orders through approval and delivery.',Payments:'Review and record payments against posted sales.',Invoices:'Issue and review invoice balances for posted sales.',Expenses:'Record operating expenses and review totals by period.',Budgets:'Set monthly expense caps and compare them with recorded spending.',Purchases:'Review supplier records and track purchase order receipts.',Reports:'Filter and export the records your role can access.'};
+   const lines:Record<string,string>={'Business Intelligence':'Monitor recorded trends and see the assumptions behind each estimate.','Profit Analytics':'Review profit trends and product, customer, and category breakdowns.',Leads:'Organize prospects and decide who to follow up with next.',Customers:'Maintain account details, contacts, and customer notes.',Tasks:'Follow up on leads and customers and track open work.',Products:'Manage catalog pricing, stock labels, and reorder settings.',Inventory:'Track stock entering, leaving, and moving between warehouses.','Stock Tracking':'Track lots and serials and record physical counts where permitted.',Warehouses:'Create storage locations and review stock balances by location.',Employees:'Maintain your team directory and attendance records.',Notifications:'Review alerts about stock, collections, and upcoming work.',Sales:'Post sales and record payments against them.','Order Pipeline':'Build quotes, track multiple product lines, and move orders through approval and delivery.',Payments:'Review and record payments against posted sales.',Collections:'Review outstanding invoice balances and record payment follow-ups.',Invoices:'Issue and review invoice balances for posted sales.','Sales Returns':'Review non-cash credits and authorized returns against uncollected sales.',Expenses:'Record operating expenses and review totals by period.',Budgets:'Set monthly expense caps and compare them with recorded spending.',Purchases:'Review supplier records and track purchase order receipts.',Reports:'Filter and export the records your role can access.'};
    return lines[this.selected()]??'See the current availability of this workspace.';
  });
  private epoch=0;
@@ -166,8 +207,20 @@ class App {
   if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();this.select(label,true);
  }
- showTimeline(customerId:number,label:string,triggerId:string){this.timeline.set({customerId,label,triggerId});}
- closeTimeline(restore=true){const target=this.timeline();if(!target)return;this.timeline.set(null);if(restore)requestAnimationFrame(()=>document.getElementById(target.triggerId)?.focus());}
+ showTimeline(contactId:number,label:string,triggerId:string){this.contactDetailView.set('timeline');this.timeline.set({kind:'customers',contactId,label,triggerId});}
+ showContactWork(contactId:number,label:string,triggerId:string){this.contactDetailView.set('work');this.timeline.set({kind:this.contactKind(),contactId,label,triggerId});}
+ setContactFilter(filter:ContactFilter){
+  if(!this.isContact())return;
+  const oldPath=contactDirectoryPath(this.contactKind(),0,this.contactFilter());
+  const nextPath=contactDirectoryPath(this.contactKind(),0,filter);
+  if(oldPath===nextPath&&this.page()===0&&!this.recordQuery())return;
+  this.contactFilter.set(filter);this.recordQuery.set('');this.page.set(0);this.load();
+ }
+ closeTimeline(restore=true){
+  const target=this.timeline();if(!target)return;this.timeline.set(null);
+  if(restore&&this.contactDetailView()==='work'&&this.isContact()&&this.hasContactFilter())this.load(true);
+  if(restore)requestAnimationFrame(()=>(document.getElementById(target.triggerId)??document.getElementById('workspace-content'))?.focus());
+ }
  leadConverted(leadId:number,customerId:number){
   if(this.selected()!=='Leads')return;
   this.convertedLeads.update(current=>new Map(current).set(leadId,customerId));
@@ -183,16 +236,60 @@ class App {
  openMobile(){this.mobile.set(true);requestAnimationFrame(()=>document.querySelector<HTMLElement>('#sidebar-links .nav-search input')?.focus());}
  closeMobile(restore=false){if(!this.mobile())return;this.mobile.set(false);if(restore)requestAnimationFrame(()=>document.getElementById('mobile-menu-trigger')?.focus());}
  skip(event:Event){event.preventDefault();document.getElementById('workspace-content')?.focus();}
- select(label:string,focus=false,saveLocation=true){if(!isWorkspaceVisible(this.role(),label))return;const href=this.workspaceHref(label);if(saveLocation&&window.location.hash!==href)window.history.pushState(null,'',href);this.epoch++;this.selected.set(label);this.closeMobile();this.closeNotifications(false);this.closeTimeline(false);if(this.searchOpen())this.globalSearch()?.close();this.editing.set(false);this.error.set('');this.conversionNotice.set('');this.recordQuery.set('');this.records.set([]);this.page.set(0);this.total.set(0);this.loading.set(false);this.busy.set(false);if(this.isContact()&&!(label==='Leads'&&this.leadView()==='board'))this.load();if(focus)requestAnimationFrame(()=>document.getElementById('workspace-content')?.focus());}
- setLeadView(view:'list'|'board'){if(this.leadView()===view)return;this.epoch++;this.leadView.set(view);writePreference('lead-view',view);this.error.set('');if(view==='list')this.load();}
- load(keepVisible=false){const e=++this.epoch;this.loading.set(!keepVisible);this.error.set('');this.http.get<{content:Contact[];totalElements:number}>(this.endpoint()+'?page='+this.page()+'&size=25',{headers:this.headers()}).subscribe({next:v=>{if(e!==this.epoch)return;this.records.set(v.content);this.total.set(v.totalElements);this.loading.set(false)},error:()=>{if(e!==this.epoch)return;this.error.set(keepVisible?'Customer linked. Refresh to fetch the updated lead stage.':'Unable to load records');this.loading.set(false)}})}
+ select(label:string,focus=false,saveLocation=true){if(!isWorkspaceVisible(this.role(),label))return;const href=this.workspaceHref(label);if(saveLocation&&window.location.hash!==href)window.history.pushState(null,'',href);this.epoch++;this.selected.set(label);this.closeMobile();this.closeNotifications(false);this.closeTimeline(false);if(this.searchOpen())this.globalSearch()?.close();this.editing.set(false);this.error.set('');this.conversionNotice.set('');this.recordQuery.set('');this.contactFilter.set({});this.records.set([]);this.page.set(0);this.total.set(0);this.loading.set(false);this.busy.set(false);if(this.isContact()&&!(label==='Leads'&&this.leadView()==='board'))this.load();if(focus)requestAnimationFrame(()=>document.getElementById('workspace-content')?.focus());}
+ setLeadView(view:'list'|'board'){if(this.leadView()===view)return;this.epoch++;this.leadView.set(view);writePreference('lead-view',view);this.error.set('');this.contactFilter.set({});this.recordQuery.set('');this.page.set(0);if(view==='list')this.load();}
+ load(keepVisible=false){if(!this.isContact())return;const e=++this.epoch;this.loading.set(!keepVisible);this.error.set('');this.http.get<{content:Contact[];totalElements:number}>(contactDirectoryPath(this.contactKind(),this.page(),this.contactFilter()),{headers:this.headers()}).subscribe({next:v=>{if(e!==this.epoch)return;this.records.set(v.content);this.total.set(v.totalElements);this.loading.set(false)},error:()=>{if(e!==this.epoch)return;this.error.set(keepVisible?'Customer linked. Refresh to fetch the updated lead stage.':'Unable to load records');this.loading.set(false)}})}
  move(n:number){this.recordQuery.set('');this.page.update(v=>Math.max(0,v+n));this.load()}
  open(record?:Contact){this.draft=record?{...record}:{name:'',stage:this.selected()==='Leads'?'NEW':undefined};this.error.set('');this.editing.set(true)}
  close(){if(!this.busy()){this.editing.set(false);this.error.set('')}}
  setField(key:keyof Contact,value:string|number|null){Object.assign(this.draft,{[key]:value===''?null:value})}
  save(){if(this.busy())return;const e=this.epoch;const url=this.endpoint();const body={...this.draft};this.busy.set(true);this.error.set('');const request=body.id?this.http.put(url+'/'+body.id,body,{headers:this.headers()}):this.http.post(url,body,{headers:this.headers()});request.subscribe({next:()=>{if(e!==this.epoch)return;this.busy.set(false);this.editing.set(false);const board=this.boardComponent();if(board)board.load();else this.load()},error:err=>{if(e!==this.epoch)return;this.busy.set(false);this.error.set(err.status===409?'Record changed. Close and reload before editing.':'Unable to save. Check required fields and values.')}})}
  remove(record:Contact){if(!record.id||!confirm('Delete '+record.name+'?'))return;const e=this.epoch;this.http.delete(this.endpoint()+'/'+record.id,{headers:this.headers()}).subscribe({next:()=>{if(e===this.epoch)this.load()},error:()=>{if(e===this.epoch)this.error.set('Unable to delete record')}})}
- login(){if(this.busy())return;this.error.set('');this.busy.set(true);this.http.post<{token:string;role?:string;username?:string}>('/api/auth/login',{username:this.username,password:this.password}).subscribe({next:r=>{this.token.set(r.token);this.role.set(r.role??'');this.userLabel.set(r.username??this.username);this.password='';this.busy.set(false);this.select(this.displayLocation())},error:e=>{this.error.set(e.status===401?'The username or password is incorrect.':e.status===429?'Too many attempts. Wait before trying again.':e.status===0?'The server is unreachable. Check your connection.':'Unable to sign in. Try again.');this.busy.set(false)}})}
- logout(){this.epoch++;this.token.set('');this.role.set('');this.userLabel.set('');this.closeNotifications(false);this.closeTimeline(false);this.convertedLeads.set(new Map());this.conversionNotice.set('');this.selected.set('Dashboard');this.records.set([]);this.editing.set(false);this.mobile.set(false);this.busy.set(false);this.error.set('')}
+ constructor(){
+   this.session.connect(info=>this.applySession(info),()=>this.authReady.set(true));
+ }
+ private applySession(info:SessionInfo|null){
+   if(!info){
+     const wasSignedIn=!!this.token();
+     this.clearWorkspaceSession();
+     if(wasSignedIn&&!this.logoutPending())this.authError.set('Your session ended. Sign in again.');
+     return;
+   }
+   const workspaceChanged=!this.token()||this.role()!==info.role||this.userLabel()!==info.username;
+   if(workspaceChanged&&this.token())this.clearWorkspaceSession();
+   this.token.set(info.token);this.role.set(info.role);this.userLabel.set(info.username);
+   this.authError.set('');this.logoutUnconfirmed.set(false);
+   if(workspaceChanged)this.select(this.displayLocation());
+ }
+ login(){
+   if(!this.authReady()||this.loginBusy()||this.logoutPending())return;
+   this.authError.set('');this.loginBusy.set(true);
+   this.session.login(this.username,this.password).subscribe({
+     next:info=>{this.password='';this.loginBusy.set(false);this.applySession(info);},
+     error:e=>{
+       this.loginBusy.set(false);
+       this.authError.set(e.status===401?'The username or password is incorrect.':e.status===429?'Too many attempts. Wait before trying again.':e.status===0?'The server is unreachable. Check your connection.':'Unable to sign in. Try again.');
+     }
+   });
+ }
+ logout(){
+   if(this.logoutPending())return;
+   this.logoutPending.set(true);this.authError.set('');
+   this.session.logout().subscribe({
+     next:()=>{this.logoutPending.set(false);this.logoutUnconfirmed.set(false);this.authError.set('');},
+     error:()=>{
+       this.logoutPending.set(false);this.logoutUnconfirmed.set(true);
+       this.authError.set('Signed out in this browser tab, but server sign-out could not be confirmed. Retry before leaving a shared device.');
+     }
+   });
+ }
+ private clearWorkspaceSession(){
+   this.epoch++;this.token.set('');this.role.set('');this.userLabel.set('');
+   this.closeNotifications(false);this.closeTimeline(false);
+   this.convertedLeads.set(new Map());this.conversionNotice.set('');this.contactFilter.set({});
+   this.selected.set('Dashboard');this.records.set([]);this.total.set(0);this.page.set(0);
+   this.recordQuery.set('');this.query.set('');this.loading.set(false);this.editing.set(false);
+   this.mobile.set(false);this.busy.set(false);this.error.set('');this.password='';
+ }
 }
 bootstrapApplication(App,{providers:[provideHttpClient(),provideStore()]}).catch(console.error);

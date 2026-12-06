@@ -29,7 +29,7 @@ test('uses the workspace timezone for reporting dates', () => {
 });
 
 test('workspace defaults and mutation affordances follow assigned roles', async () => {
- const {startingWorkspace,isWorkspaceVisible,canManageCatalog,canRecordPayments,canPostSales,canIssueInvoices,canApproveSalesOrders}=await import('../src/workspace-access.ts');
+ const {startingWorkspace,isWorkspaceVisible,canManageCatalog,canRecordPayments,canPostSales,canIssueInvoices,canApproveSalesOrders,canPostSalesReturns}=await import('../src/workspace-access.ts');
  assert.equal(startingWorkspace('SALES_EXECUTIVE'),'Leads');
  assert.equal(startingWorkspace('INVENTORY_MANAGER'),'Inventory');
  assert.equal(startingWorkspace('ACCOUNTANT'),'Dashboard');
@@ -41,6 +41,12 @@ test('workspace defaults and mutation affordances follow assigned roles', async 
  assert.equal(isWorkspaceVisible('ACCOUNTANT','Order Pipeline'),false);
  assert.equal(isWorkspaceVisible('ACCOUNTANT','Sales'),true);
  assert.equal(canApproveSalesOrders('MANAGER'),true);
+ assert.equal(isWorkspaceVisible('MANAGER','Sales Returns'),true);
+ assert.equal(canPostSalesReturns('MANAGER'),false);
+ assert.equal(canPostSalesReturns('ACCOUNTANT'),true);
+ assert.equal(isWorkspaceVisible('ACCOUNTANT','Collections'),true);
+ assert.equal(isWorkspaceVisible('INVENTORY_MANAGER','Stock Tracking'),true);
+ assert.equal(isWorkspaceVisible('SALES_EXECUTIVE','Stock Tracking'),false);
  assert.equal(canApproveSalesOrders('SALES_EXECUTIVE'),false);
  assert.equal(isWorkspaceVisible('ACCOUNTANT','Budgets'),true);
  assert.equal(isWorkspaceVisible('INVENTORY_MANAGER','Budgets'),false);

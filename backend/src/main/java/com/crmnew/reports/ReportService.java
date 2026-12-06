@@ -23,15 +23,25 @@ public class ReportService {
                          int page, int size, boolean hasNext, LocalDate from, LocalDate to) {}
 
     private enum Definition {
-        SALES("Sales","Posted sales. Revenue and cost exclude tax; outstanding includes tax.",
-            "select s.reference,s.postedAt,s.customerId,s.productId,s.quantity,s.subtotal,s.tax,s.total,s.total-s.paid from Sale s where s.postedAt>=:start and s.postedAt<:end order by s.postedAt desc,s.id desc",
-            "instant","Reference|Date:instant|Customer ID:number|Product ID:number|Quantity:number|Revenue:currency|Tax:currency|Total:currency|Outstanding:currency"),
+        SALES("Sales","Original posted sales. Outstanding includes tax and deducts paid receipts and posted credits.",
+            "select s.reference,s.postedAt,s.customerId,s.productId,s.quantity,s.subtotal,s.tax,s.total,s.total-s.paid-s.credited,s.credited from Sale s where s.postedAt>=:start and s.postedAt<:end order by s.postedAt desc,s.id desc",
+            "instant","Reference|Date:instant|Customer ID:number|Product ID:number|Quantity:number|Revenue:currency|Tax:currency|Total:currency|Outstanding:currency|Credits:currency"),
         INVENTORY("Inventory","Current stock across warehouses at current unit cost. This is not historical or FIFO valuation.",
             "select p.sku,p.name,p.category,coalesce(sum(m.quantity),0),p.unitCost,p.reorderLevel,p.active from Product p left join StockMovement m on m.productId=p.id group by p.id,p.sku,p.name,p.category,p.unitCost,p.reorderLevel,p.active order by p.name asc,p.id asc",
             "", "SKU|Product|Category|On hand:number|Unit cost:currency|Reorder at:number|Active|Stock value:currency"),
-        PROFIT("Product profitability","Gross profit by product from posted sales; excludes tax, returns and operating expenses.",
-            "select p.sku,p.name,sum(s.quantity),sum(s.subtotal),sum(s.unitCost*s.quantity),sum(s.subtotal-s.unitCost*s.quantity) from Sale s join Product p on p.id=s.productId where s.postedAt>=:start and s.postedAt<:end group by p.id,p.sku,p.name order by sum(s.subtotal-s.unitCost*s.quantity) desc,p.id asc",
-            "instant","SKU|Product|Units sold:number|Revenue:currency|COGS:currency|Gross profit:currency|Gross margin:percent"),
+        PROFIT("Product profitability","Net of posted sales credits by event date. Gross profit excludes tax and operating expenses.",
+            """
+            select p.sku,p.name,sum(f.units),sum(f.revenue),sum(f.cost),sum(f.revenue-f.cost)
+            from (
+              select s.product_id,s.quantity as units,s.subtotal as revenue,s.unit_cost*s.quantity as cost
+                from crm_sale s where s.posted_at>=:start and s.posted_at<:end
+              union all
+              select r.product_id,-r.quantity,-r.subtotal,-r.product_cost
+                from crm_sales_return r where r.recorded_at>=:start and r.recorded_at<:end
+            ) f join crm_product p on p.id=f.product_id
+            group by p.id,p.sku,p.name order by sum(f.revenue-f.cost) desc,p.id asc
+            """,
+            "instant","SKU|Product|Net units:number|Net sales:currency|Net COGS:currency|Gross profit:currency|Gross margin:percent"),
         CUSTOMERS("Customer directory","Current customer directory. Contact details and notes are excluded.",
             "select c.id,c.name,c.company,c.segment,c.rating from Contact c where c.kind=:contactKind order by c.name asc,c.id asc",
             "", "ID:number|Name|Company|Segment|Rating:number"),
@@ -77,7 +87,7 @@ public class ReportService {
         Definition def;
         try { def=Definition.valueOf(kind.toUpperCase(Locale.ROOT)); }
         catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Unknown report"); }
-        Query q=db.createQuery(def.hql);
+        Query q=def==Definition.PROFIT?db.createNativeQuery(def.hql):db.createQuery(def.hql);
         if(def==Definition.CUSTOMERS) q.setParameter("contactKind",Contact.Kind.CUSTOMER);
         if (!def.dateType.isEmpty()) {
             LocalDate today=LocalDate.now(BUSINESS_ZONE);
@@ -106,7 +116,7 @@ public class ReportService {
         if(def==Definition.INVENTORY) row.add(((BigDecimal)arr[4]).multiply(BigDecimal.valueOf(((Number)arr[3]).longValue())));
         if(def==Definition.PROFIT) {
             BigDecimal revenue=(BigDecimal)arr[3],profit=(BigDecimal)arr[5];
-            row.add(revenue.signum()==0?null:profit.multiply(BigDecimal.valueOf(100)).divide(revenue,2,java.math.RoundingMode.HALF_UP));
+            row.add(revenue.signum()<=0?null:profit.multiply(BigDecimal.valueOf(100)).divide(revenue,2,java.math.RoundingMode.HALF_UP));
         }
         return Collections.unmodifiableList(row);
     }

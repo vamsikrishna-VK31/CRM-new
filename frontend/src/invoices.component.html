@@ -2,7 +2,7 @@
   <div class="table-toolbar invoice-toolbar">
     <div>
       <h2>Issued invoices</h2>
-      <small>{{ count() }} invoices · Outstanding amounts follow recorded sale payments.</small>
+      <small>{{ count() }} invoices · Outstanding amounts follow recorded sale payments and posted credits.</small>
     </div>
     <div class="invoice-actions">
       <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
@@ -23,7 +23,7 @@
           <tr>
             <th scope="col">Invoice</th><th scope="col">Posted sale</th><th scope="col">Issued</th>
             <th scope="col">Due</th><th scope="col" class="number">Total</th>
-            <th scope="col" class="number">Paid</th><th scope="col" class="number">Outstanding</th>
+            <th scope="col" class="number">Paid</th><th scope="col" class="number">Credits</th><th scope="col" class="number">Outstanding</th>
             <th scope="col">Status</th><th scope="col">Document</th>
           </tr>
         </thead>
@@ -36,6 +36,7 @@
               <td><time [attr.datetime]="invoice.dueDate">{{ invoice.dueDate }}</time></td>
               <td class="number">{{ invoice.total | currency:'INR' }}</td>
               <td class="number">{{ invoice.paid | currency:'INR' }}</td>
+              <td class="number">{{ invoice.credited | currency:'INR' }}</td>
               <td class="number"><strong>{{ invoice.outstanding | currency:'INR' }}</strong></td>
               <td><span class="status" [class.overdue]="invoice.overdue" [class.paid]="invoice.status === 'PAID'">
                 {{ label(invoice) }}

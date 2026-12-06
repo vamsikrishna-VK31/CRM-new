@@ -29,8 +29,9 @@ and `CRM_DB_MIGRATION_PASSWORD` support separate DDL credentials. A restricted a
 must have grants for the tables and identity sequences. These migrations do **not** import an existing H2
 database. Take a snapshot and reconcile transfers, balances and sales references before any data move.
 
-When upgrading this build, existing JWTs must be renewed by re-signing in. Account status
-and role changes invalidate that account's existing tokens. The bootstrap admin password is set
+When upgrading to the rotating-session build, existing legacy JWTs must be renewed by signing in again.
+Account access changes and logout invalidate affected tokens. The PostgreSQL profile requires HTTPS
+for its Secure refresh cookie. See the [production runbook](docs/production-runbook.md). The bootstrap admin password is set
 from environment; additional role-scoped accounts are managed in Administration.
 
 ## Verify locally

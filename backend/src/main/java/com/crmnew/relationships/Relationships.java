@@ -28,6 +28,10 @@ class Relationships {
                 select p.id as activity_id, 'PAYMENT' as activity_type, p.reference,
                        p.sale_id, p.recorded_at as occurred_at, p.amount
                 from crm_sale_payment p join crm_sale s on p.sale_id=s.id where s.customer_id=?
+                union all
+                select r.id as activity_id, 'CREDIT' as activity_type, r.reference,
+                       r.sale_id, r.recorded_at as occurred_at, -r.total as amount
+                from crm_sales_return r join crm_sale s on r.sale_id=s.id where s.customer_id=?
             ) timeline
             order by occurred_at desc, activity_type asc, activity_id desc
             limit ? offset ?
@@ -72,7 +76,7 @@ class Relationships {
         List<TimelineEntry> rows = jdbc.query(TIMELINE, (rs, row) -> new TimelineEntry(
                 rs.getLong("activity_id"), rs.getString("activity_type"), rs.getString("reference"),
                 rs.getLong("sale_id"), rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
-                rs.getBigDecimal("amount")), id, id, size + 1, (long) page * size);
+                rs.getBigDecimal("amount")), id, id, id, size + 1, (long) page * size);
         return new Timeline(List.copyOf(rows.subList(0, Math.min(size, rows.size()))), page, size,
                 page < 10000 && rows.size() > size);
     }

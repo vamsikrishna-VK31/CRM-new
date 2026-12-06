@@ -15,6 +15,25 @@ spring:
 crm:
   jwt-secret: ${CRM_JWT_SECRET}
   admin-password: ${CRM_ADMIN_PASSWORD}
+  bootstrap-version: ${CRM_BOOTSTRAP_VERSION:0}
 server:
   error:
     include-message: never
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+        liveness:
+          include: livenessState
+spring.lifecycle.timeout-per-shutdown-phase: 20s
