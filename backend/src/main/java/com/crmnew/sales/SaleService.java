@@ -87,12 +87,29 @@ public class SaleService {
  catalog.move(new CatalogService.StockInput(p.id,s.warehouse,s.quantity,CatalogService.Direction.OUT,"SALE:"+s.id),actor);
  return new TrackedPosting(s,List.of());
  }
- @Transactional public Payment pay(long id,PaymentInput i,String actor){
- if(i.method()!=Payment.Method.CASH)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"New customer payments must be recorded as cash.");
- Sale s=sales.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
- if(i.amount()==null||i.amount().signum()<=0||i.amount().scale()>2||i.amount().compareTo(s.total.subtract(s.paid).subtract(s.credited))>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Invalid payment or exceeds outstanding balance");
- Payment p=new Payment();p.reference=i.reference().trim();p.saleId=id;p.amount=money(i.amount());p.method=i.method();p.recordedAt=Instant.now();p.recordedBy=actor;
- payments.saveAndFlush(p);s.paid=money(s.paid.add(p.amount));sales.saveAndFlush(s);return p;
+ @Transactional public Payment pay(long id,PaymentInput input,String actor){
+  if(input.method()!=Payment.Method.CASH)
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"New customer payments must be recorded as cash.");
+  if(input.amount()==null||input.amount().signum()<=0||input.amount().scale()>2
+      ||input.reference()==null||input.reference().isBlank()||input.reference().length()>80)
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Enter a valid cash amount and receipt reference.");
+  String reference=input.reference().trim();
+  BigDecimal amount=money(input.amount());
+  // Lock first: simultaneous retries for this sale must see the committed receipt.
+  Sale sale=sales.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+  var existing=payments.findByReference(reference);
+  if(existing.isPresent()){
+   Payment receipt=existing.get();
+   if(receipt.saleId.equals(id)&&receipt.method==input.method()&&receipt.amount.compareTo(amount)==0)
+    return receipt;
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"That receipt reference is already in use.");
+  }
+  if(amount.compareTo(sale.total.subtract(sale.paid).subtract(sale.credited))>0)
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"Payment exceeds outstanding balance.");
+  Payment receipt=new Payment();receipt.reference=reference;receipt.saleId=id;receipt.amount=amount;
+  receipt.method=input.method();receipt.recordedAt=Instant.now();receipt.recordedBy=actor;
+  payments.saveAndFlush(receipt);sale.paid=money(sale.paid.add(amount));sales.saveAndFlush(sale);
+  return receipt;
  }
  public record CashReceipt(long id,String reference,Instant recordedAt,BigDecimal amount,
                            long saleId,String saleReference,long customerId){}

@@ -1,4 +1,4 @@
-import { CurrencyPipe } from '@angular/common';
+import { CurrencyPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Component, DestroyRef, Input, OnChanges, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -21,7 +21,7 @@ const PAGE_SIZE = 25;
 
 @Component({
   selector: 'crm-invoices',
-  imports: [CurrencyPipe, FormsModule, A11yModule, MatButtonModule, CustomerRefundsComponent],
+  imports: [CurrencyPipe, NgTemplateOutlet, FormsModule, A11yModule, MatButtonModule, CustomerRefundsComponent],
   templateUrl: './invoices.component.html',
   styleUrl: './invoices.component.css'
 })
@@ -174,7 +174,7 @@ export class InvoicesComponent implements OnChanges {
           this.load();
         },
         error: error => this.cashError.set(this.errorMessage(error,
-          'Could not verify the receipt. Check payment history before retrying.'))
+          'Could not verify the receipt. Retry with the same sale, amount and reference to avoid a duplicate.'))
       });
   }
 

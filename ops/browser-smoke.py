@@ -173,6 +173,29 @@ def main():
         for value in (b"Bill to: Synthetic CRM smoke buyer", b"Item: Synthetic fixture", b"Unit price: INR 100.00",
                       b"Line tax: INR 18.00", b"Gross total: INR 118.00"):
             assert value in data, value
+        cashier = open_page(390, 850, is_mobile=True, has_touch=True)
+        sign_in(cashier, origin, "admin", password)
+        cashier.get_by_role("button", name="Open sidebar", exact=True).click()
+        cashier.get_by_role("link", name="Invoices", exact=True).click()
+        card = cashier.get_by_role("list", name="Issued invoices", exact=True).get_by_role("listitem").first
+        expect(card.get_by_role("heading", name=invoice["number"], exact=True)).to_be_visible()
+        expect(card).to_contain_text("Outstanding")
+        mobile_pdf = card.get_by_role("button", name="Download PDF for " + invoice["number"], exact=True)
+        mobile_cash = card.get_by_role("button", name="Record cash for " + invoice["number"], exact=True)
+        for button in (mobile_pdf, mobile_cash):
+            button.scroll_into_view_if_needed()
+            box = button.bounding_box()
+            assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390
+        with cashier.expect_download() as phone_pdf:
+            mobile_pdf.click()
+        assert phone_pdf.value.path().read_bytes().startswith(b"%PDF")
+        mobile_cash.click()
+        mobile_dialog = cashier.get_by_role("dialog", name="Record cash for " + invoice["number"], exact=True)
+        expect(mobile_dialog.get_by_label("Cash received (INR)", exact=True)).to_be_focused()
+        mobile_dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(mobile_cash).to_be_focused()
+        cashier.close()
+
         cash = last.get_by_role("button", name="Record cash for " + invoice["number"], exact=True)
         cash_from = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
         cash.click()
@@ -192,6 +215,12 @@ def main():
         submit.click()
         expect(cash).to_have_count(0)
         assert api.request("/invoices/" + str(invoice["id"]))["status"] == "PAID"
+        retry = {"reference": "CASH-SMOKE-FINAL", "amount": 78, "method": "CASH"}
+        first_retry = api.request(f"/sales/{sale}/payments", retry, expected=201)
+        second_retry = api.request(f"/sales/{sale}/payments", retry, expected=201)
+        assert first_retry["id"] == second_retry["id"]
+        api.request(f"/sales/{sale}/payments", {**retry, "amount": 77}, expected=409)
+        assert api.request("/invoices/" + str(invoice["id"]))["paid"] == 118
         last.get_by_role("link", name="Payments", exact=True).click()
         receipt_link = last.get_by_role("button", name="Download cash receipt CASH-SMOKE-RECEIPT", exact=True)
         with last.expect_download() as cash_pdf:

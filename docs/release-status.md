@@ -56,6 +56,8 @@ current deployment scope. The optional historic sandbox and reconciliation code 
 
 ## Remaining work and external boundaries
 
+See the [cash-only CRM verification checklist](cash-crm-checklist.md) for workflow coverage and local rollout boundaries.
+
 See the [combined release acceptance checklist](next-release-acceptance.md) for exactly what is
 included, what has data-history limitations, and what requires an approved provider, policy or
 production environment. No live GST, banking, payment execution, SSO or external notification

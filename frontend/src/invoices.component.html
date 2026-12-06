@@ -17,7 +17,7 @@
   @if (loading()) {
     <p class="empty" role="status">Loading invoices…</p>
   } @else if (rows().length > 0) {
-    <div class="table-scroll" tabindex="0" aria-label="Scrollable invoices">
+    <div class="table-scroll invoice-table" tabindex="0" aria-label="Scrollable invoices">
       <table>
         <thead>
           <tr>
@@ -34,14 +34,7 @@
                 @if(invoice.buyerName){<div><small>{{ invoice.buyerName }}</small></div>}
               </td>
               <td>
-                @if (invoice.lines.length === 1) { {{ invoice.lines[0].itemName || invoice.saleReference }} <small>#{{ invoice.saleId }}</small> }
-                @else {
-                  <details><summary>{{ invoice.lines.length }} posted sales</summary>
-                    <ul class="invoice-items">@for (line of invoice.lines; track line.saleId) {
-                      <li>{{ line.itemName || line.saleReference }} (#{{ line.saleId }}) · {{ line.quantity }} units · {{ line.total | currency:'INR' }}</li>
-                    }</ul>
-                  </details>
-                }
+                <ng-container [ngTemplateOutlet]="saleDetails" [ngTemplateOutletContext]="{ $implicit: invoice }" />
               </td>
               <td><time [attr.datetime]="invoice.issuedDate">{{ invoice.issuedDate }}</time></td>
               <td><time [attr.datetime]="invoice.dueDate">{{ invoice.dueDate }}</time></td>
@@ -49,22 +42,39 @@
               <td class="number">{{ invoice.paid | currency:'INR' }}</td>
               <td class="number">{{ invoice.credited | currency:'INR' }}</td>
               <td class="number"><strong>{{ invoice.outstanding | currency:'INR' }}</strong></td>
-              <td><span class="status" [class.overdue]="invoice.overdue" [class.paid]="invoice.status === 'PAID'">
-                {{ label(invoice) }}
-              </span></td>
-              <td><button mat-button type="button" [disabled]="downloading() !== null"
-                  [attr.aria-label]="'Download PDF for ' + invoice.number" (click)="download(invoice)">
-                {{ downloading() === invoice.id ? 'Downloading…' : 'Download PDF' }}
-              </button>
-              @if (canPay && invoice.outstanding > 0) {
-                <button mat-button type="button" [attr.aria-label]="'Record cash for ' + invoice.number" (click)="openCash(invoice)">Record cash</button>
-              }
-              </td>
+              <td><ng-container [ngTemplateOutlet]="invoiceStatus" [ngTemplateOutletContext]="{ $implicit: invoice }" /></td>
+              <td><ng-container [ngTemplateOutlet]="invoiceControls" [ngTemplateOutletContext]="{ $implicit: invoice }" /></td>
             </tr>
           }
         </tbody>
       </table>
     </div>
+    <ul class="invoice-cards" aria-label="Issued invoices">
+      @for (invoice of rows(); track invoice.id) {
+        <li class="invoice-card">
+          <div class="invoice-card-header">
+            <div><h3>{{ invoice.number }}</h3>
+              @if (invoice.buyerName) { <p>{{ invoice.buyerName }}</p> }
+            </div>
+            <ng-container [ngTemplateOutlet]="invoiceStatus" [ngTemplateOutletContext]="{ $implicit: invoice }" />
+          </div>
+          <dl class="invoice-card-balances">
+            <div><dt>Total</dt><dd>{{ invoice.total | currency:'INR' }}</dd></div>
+            <div><dt>Outstanding</dt><dd><strong>{{ invoice.outstanding | currency:'INR' }}</strong></dd></div>
+            <div><dt>Net paid</dt><dd>{{ invoice.paid | currency:'INR' }}</dd></div>
+            <div><dt>Credits</dt><dd>{{ invoice.credited | currency:'INR' }}</dd></div>
+            <div><dt>Issued</dt><dd><time [attr.datetime]="invoice.issuedDate">{{ invoice.issuedDate }}</time></dd></div>
+            <div><dt>Due</dt><dd><time [attr.datetime]="invoice.dueDate">{{ invoice.dueDate }}</time></dd></div>
+          </dl>
+          <div class="invoice-card-sales">
+            <ng-container [ngTemplateOutlet]="saleDetails" [ngTemplateOutletContext]="{ $implicit: invoice }" />
+          </div>
+          <div class="invoice-card-controls">
+            <ng-container [ngTemplateOutlet]="invoiceControls" [ngTemplateOutletContext]="{ $implicit: invoice }" />
+          </div>
+        </li>
+      }
+    </ul>
   } @else if (!error()) {
     <div class="empty">
       <strong>No invoices have been issued</strong>
@@ -79,6 +89,30 @@
     </div>
   }
 </article>
+<ng-template #invoiceStatus let-invoice>
+  <span class="status" [class.overdue]="invoice.overdue" [class.paid]="invoice.status === 'PAID'">
+    {{ label(invoice) }}
+  </span>
+</ng-template>
+<ng-template #saleDetails let-invoice>
+  @if (invoice.lines.length === 1) { {{ invoice.lines[0].itemName || invoice.saleReference }} <small>#{{ invoice.saleId }}</small> }
+  @else {
+    <details><summary>{{ invoice.lines.length }} posted sales</summary>
+      <ul class="invoice-items">@for (line of invoice.lines; track line.saleId) {
+        <li>{{ line.itemName || line.saleReference }} (#{{ line.saleId }}) · {{ line.quantity }} units · {{ line.total | currency:'INR' }}</li>
+      }</ul>
+    </details>
+  }
+</ng-template>
+<ng-template #invoiceControls let-invoice>
+  <button mat-button type="button" [disabled]="downloading() !== null"
+    [attr.aria-label]="'Download PDF for ' + invoice.number" (click)="download(invoice)">
+    {{ downloading() === invoice.id ? 'Downloading…' : 'Download PDF' }}
+  </button>
+  @if (canPay && invoice.outstanding > 0) {
+    <button mat-button type="button" [attr.aria-label]="'Record cash for ' + invoice.number" (click)="openCash(invoice)">Record cash</button>
+  }
+</ng-template>
 <crm-customer-refunds [token]="token" [canRecord]="canRefund" (changed)="load()" />
 
 @if (editing()) {

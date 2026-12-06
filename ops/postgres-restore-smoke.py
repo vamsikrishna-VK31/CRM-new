@@ -3,7 +3,9 @@ import http.client
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from threading import Barrier
 from datetime import datetime, timezone, timedelta
 
 
@@ -37,8 +39,15 @@ def run(mode, port):
         sale = request("/sales", {"customerId": buyer, "productId": product, "warehouse": "MAIN",
                        "quantity": 1, "reference": "RESTORE-SALE"}, 201)["id"]
         request("/invoices", {"saleId": sale}, 201)
-        request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
-                "method": "CASH"}, 201)
+        ready = Barrier(2, timeout=5)
+        def post_same_receipt():
+            ready.wait()
+            return request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
+                           "method": "CASH"}, 201)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipts = [pool.submit(post_same_receipt) for _ in range(2)]
+            left, right = [receipt.result() for receipt in receipts]
+        assert left["id"] == right["id"], "Parallel retries must return the same stored receipt"
         catalog = request(f"/products/{product}")
         request(f"/products/{product}", {"sku":catalog["sku"], "name":catalog["name"], "unitPrice":120,
             "unitCost":50, "taxRate":0, "reorderLevel":1, "active":True,"version":catalog["version"]}, method="PUT")

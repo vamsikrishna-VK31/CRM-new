@@ -16,3 +16,34 @@
 .invoice-toggle { display:flex; align-items:center; gap:.55rem; margin-bottom:.8rem; }
 .invoice-toggle input { inline-size:auto; }
 .invoice-items { list-style:disc; margin:.35rem 0 0 1.1rem; }
+
+.invoice-cards { display: none; }
+@media (max-width: 720px) {
+  .invoice-table { display: none; }
+  .invoice-cards { display: grid; gap: .8rem; padding: 0; margin: 0; list-style: none; }
+  .invoice-card {
+    border: 1px solid var(--line);
+    border-radius: .8rem;
+    padding: .85rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .invoice-card-header { display: flex; align-items: start; justify-content: space-between; gap: .6rem; }
+  .invoice-card-header h3 { margin: 0; font-size: .95rem; }
+  .invoice-card-header p, .invoice-card-sales small { color: var(--muted); font-size: .8rem; }
+  .invoice-card-header .status { flex: none; }
+  .invoice-card-balances {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .55rem;
+    margin: .7rem 0;
+    padding: .65rem;
+    background: var(--canvas);
+    border-radius: .55rem;
+  }
+  .invoice-card-balances dt { color: var(--muted); font-size: .72rem; }
+  .invoice-card-balances dd { margin: 0; font-size: .82rem; font-variant-numeric: tabular-nums; }
+  .invoice-card-sales { font-size: .82rem; }
+  .invoice-card-controls { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .4rem; }
+  .invoice-card-controls button { min-height: 44px; }
+}
