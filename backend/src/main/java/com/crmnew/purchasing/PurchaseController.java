@@ -49,6 +49,12 @@ public class PurchaseController {
     @PostMapping("/purchases/{id}/order")
     PurchaseService.OrderDetail order(@PathVariable long id) { return purchases.order(id); }
 
+    @GetMapping("/purchases/{id}/return-options/{productId}")
+    Page<PurchaseReturnService.Option> returnOptions(@PathVariable long id,@PathVariable long productId,
+        @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
+        return returns.options(id,productId,page,size);
+    }
+
     @GetMapping("/purchases/{id}/returns")
     Page<PurchaseReturnService.ReturnView> returns(@PathVariable long id,
         @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "25") int size) {

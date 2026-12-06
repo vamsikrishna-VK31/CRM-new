@@ -161,7 +161,7 @@ public class PurchaseService {
             long inbound = received.getOrDefault(l.productId, 0L);
             long outbound = returned.getOrDefault(l.productId, 0L);
             return new LineView(l.productId,l.sku,l.productName,l.quantity,l.unitCost,outbound,
-                trackingModes.get(l.productId)==Product.TrackingMode.NONE?inbound-outbound:0,
+                inbound-outbound,
                 inbound,l.quantity-inbound,trackingModes.get(l.productId));
         }).toList());
     }

@@ -2,6 +2,8 @@ package com.crmnew.purchasing;
 
 import jakarta.persistence.*;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "crm_purchase_return_line", uniqueConstraints = @UniqueConstraint(columnNames = {"purchase_return_id", "purchase_line_id"}))
@@ -24,4 +26,8 @@ class PurchaseReturnLine {
     long quantity;
     @Column(nullable = false, precision = 19, scale = 2)
     BigDecimal unitCost;
+    @OneToMany(mappedBy="line")
+    @OrderBy("id")
+    @org.hibernate.annotations.BatchSize(size=25)
+    List<PurchaseReturnAllocation> receipts=new ArrayList<>();
 }

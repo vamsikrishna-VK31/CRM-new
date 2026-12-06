@@ -79,6 +79,54 @@ class TrackedPurchaseReceiptIntegrationTest {
             .andExpect(jsonPath("$.order.status").value("PARTIAL")).andExpect(jsonPath("$.lines[0].trackingMode").value("SERIAL"));
     }
 
+    @Test void returnsAgainstOriginalReceiptAndReconcilesSupplierCredit() throws Exception {
+        String token=login();
+        long lot=product(token,"RET-LOT-SKU","LOT");
+        long a=identity(token,lot,"RET-LOT-A"),b=identity(token,lot,"RET-LOT-B");
+        warehouse(token,"RET-WH",true);
+        long order=draft(token,"RET-ORDER","RET-WH",List.of(draftLine(lot,5)));
+        long other=draft(token,"RET-OTHER","RET-WH",List.of(draftLine(lot,1)));
+        post(token,"/api/purchases/"+order+"/receipts",receipt("RET-SHIP",
+            List.of(receiptLine(lot,5,List.of(allocation(a,2),allocation(b,3))))),200);
+        post(token,"/api/purchases/"+other+"/receipts",receipt("RET-OTHER-SHIP",
+            List.of(receiptLine(lot,1,List.of(allocation(a,1))))),200);
+        String options="/api/purchases/"+order+"/return-options/"+lot;
+        var rows=json.readTree(mvc.perform(get(options).header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.content.length()").value(2))
+            .andExpect(jsonPath("$.content[0].receiptReference").value("RET-SHIP"))
+            .andReturn().getResponse().getContentAsByteArray()).get("content");
+        long first=rows.get(0).get("receiptAllocationId").asLong(),second=rows.get(1).get("receiptAllocationId").asLong();
+        long otherSource=json.readTree(mvc.perform(get("/api/purchases/"+other+"/return-options/"+lot).header("Authorization",token))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray())
+            .get("content").get(0).get("receiptAllocationId").asLong();
+        long firstUnits=rows.get(0).get("remainingQuantity").asLong();
+        String returns="/api/purchases/"+order+"/returns";
+        post(token,returns,tracedReturn("RET-WRONG",lot,1,otherSource),400);
+        post(token,returns,tracedReturn("RET-OVER",lot,firstUnits+1,first),409);
+        assertEquals(6,balance(lot,"RET-WH"));
+        post(token,"/api/supplier-settlements/"+order,Map.of("reference","RET-PAID","type","PAYMENT","amount",250),200);
+        var saved=post(token,returns,tracedReturn("RET-DONE",lot,1,first),200);
+        var allocation=saved.get("lines").get(0).get("allocations").get(0);
+        assertEquals(first,allocation.get("receiptAllocationId").asLong());
+        long in=allocation.get("originalMovementId").asLong(), out=allocation.get("outboundMovementId").asLong();
+        assertNotEquals(in,out);
+        assertEquals(1L,num("select quantity from crm_purchase_return_allocation where movement_id=?",out));
+        assertEquals(-1L,num("select quantity from crm_stock_movement where id=?",out));
+        assertEquals(1L,num("select count(*) from crm_stock_trace where ledger_id=? and quantity=-1",out));
+        assertEquals(saved,post(token,returns,tracedReturn("RET-DONE",lot,1,first),200));
+        post(token,returns,tracedReturn("RET-DONE",lot,1,second),409);
+        assertEquals(5,balance(lot,"RET-WH"));
+        mvc.perform(get("/api/supplier-settlements/"+order).header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.supplierCredit").value(50));
+        mvc.perform(get(options).header("Authorization",token)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.content[0].remainingQuantity").value(firstUnits-1));
+    }
+    private Map<String,Object> tracedReturn(String reference,long product,long quantity,long receiptSource){
+        return Map.of("reference",reference,"reason","Supplier accepted return",
+            "lines",List.of(Map.of("productId",product,"quantity",quantity,"allocations",
+            List.of(Map.of("receiptAllocationId",receiptSource,"quantity",quantity)))));
+    }
+
     private long product(String token,String sku,String mode) throws Exception {
         long id=post(token,"/api/products",Map.of("name",sku,"sku",sku,"unitCost",50,
                 "unitPrice",100,"taxRate",0,"reorderLevel",0,"active",true),201).get("id").asLong();

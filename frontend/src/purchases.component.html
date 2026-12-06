@@ -203,9 +203,38 @@
               <div class="purchase-fields">
                 @for (line of data.lines; track line.productId) {
                   @if (line.returnableQuantity > 0) {
-                    <label>{{line.product}} ({{line.sku}}) <small>Up to {{line.returnableQuantity}} units</small>
-                      <input [name]="'returnQuantity'+line.productId" type="number" min="0" [max]="line.returnableQuantity" step="1" [(ngModel)]="returnQuantities[line.productId]">
-                    </label>
+                    @if(tracked(line)){
+                      <fieldset class="purchase-line receipt-intake-line">
+                        <legend>{{line.product}} ({{line.sku}})</legend>
+                        <p>Select quantities from the original supplier receipts. {{trackedReturnTotal(line.productId)}} units selected across all pages.</p>
+                        @if(returnSources()[line.productId];as sources){
+                          @if(sources.loading){<p role="status">Loading original receipts…</p>}
+                          @else if(sources.error){
+                            <p class="error" role="alert">Could not load original receipts.</p>
+                            <button type="button" mat-button (click)="loadReturnSources(data.order.id,line.productId,sources.page)">Retry receipts</button>
+                          } @else if(!sources.items.length){<p>No original receipts with returnable units on this page.</p>}
+                          @for(source of sources.items;track source.receiptAllocationId){
+                            <label>{{source.code}} · Receipt {{source.receiptReference}} <small>{{sourceMax(source)}} units available here</small>
+                              <input [attr.aria-label]="'Return '+source.code+' from receipt '+source.receiptReference"
+                                [name]="'qty-source-'+source.receiptAllocationId" type="number" min="0" step="1"
+                                [max]="sourceMax(source)" [disabled]="!sourceMax(source)||sources.loading||busy()"
+                                [(ngModel)]="returnSourceQuantities[source.receiptAllocationId]">
+                            </label>
+                          }
+                          @if(sources.totalPages>1){
+                            <div class="pager" aria-label="Original receipt pages">
+                              <button type="button" mat-button [disabled]="sources.loading||sources.page===0" (click)="loadReturnSources(data.order.id,line.productId,sources.page-1)">Previous receipts</button>
+                              <span>Page {{sources.page+1}} of {{sources.totalPages}}</span>
+                              <button type="button" mat-button [disabled]="sources.loading||sources.page+1>=sources.totalPages" (click)="loadReturnSources(data.order.id,line.productId,sources.page+1)">Next receipts</button>
+                            </div>
+                          }
+                        }
+                      </fieldset>
+                    } @else {
+                      <label>{{line.product}} ({{line.sku}}) <small>Up to {{line.returnableQuantity}} units</small>
+                        <input [name]="'returnQuantity'+line.productId" type="number" min="0" [max]="line.returnableQuantity" step="1" [(ngModel)]="returnQuantities[line.productId]">
+                      </label>
+                    }
                   }
                 }
               </div>
@@ -224,7 +253,13 @@
                 <tbody>@for (row of returns(); track row.id) {
                   <tr><td>{{row.reference}}</td><td><span class="purchase-status" data-status="RECEIVED">Stock returned</span></td>
                     <td><details><summary>{{row.lines.length}} product line(s)</summary><p>{{row.reason}}</p><ul>
-                      @for (line of row.lines; track line.productId) { <li>{{line.product}} ({{line.quantity}} units)</li> }
+                      @for (line of row.lines; track line.productId) { <li>{{line.product}} ({{line.quantity}} units)
+                        @if(line.allocations?.length){
+                          <ul>@for(source of line.allocations;track source.outboundMovementId){
+                            <li>Receipt {{source.receiptReference}} · Identity #{{source.identityId}} · {{source.quantity}} units · Stock moves #{{source.originalMovementId}} → #{{source.outboundMovementId}}</li>
+                          }</ul>
+                        }
+                      </li> }
                     </ul></details></td>
                     <td>{{row.subtotal | currency:'INR'}}</td><td>{{row.recordedAt | date:'mediumDate'}}</td></tr>
                 }</tbody>

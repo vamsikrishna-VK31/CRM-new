@@ -196,6 +196,16 @@ public class StockTrackingService {
         return post(identityId,new MoveInput(Operation.IN,warehouse,null,quantity,reference),actor).getFirst().ledgerId();
     }
 
+    /** Supplier return orchestration supplies a previously received identity and owns the transaction. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public long returnToSupplier(long productId,long identityId,String warehouse,long quantity,String reference,String actor){
+        StockIdentity registered=identity(identityId);
+        if(!Objects.equals(registered.productId,productId))
+            throw error(HttpStatus.BAD_REQUEST,"Lot or serial does not belong to the returned purchase product");
+        // Expired/damaged identified stock may be returned to the supplier, but never sold via this path.
+        return post(identityId,new MoveInput(Operation.OUT,warehouse,null,quantity,reference),actor).getFirst().ledgerId();
+    }
+
     @Transactional
     public CountView recordCount(long id, CountInput input, String actor) {
         Product p = lock(id);

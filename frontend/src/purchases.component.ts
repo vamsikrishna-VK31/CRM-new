@@ -18,8 +18,11 @@ type Purchase = { id: number; reference: string; vendor: string; warehouse: stri
 type Line = { productId: number | null; quantity: number; unitCost: number | null };
 type OrderDetail = { order: Purchase; lines: OrderLine[] };
 type OrderLine = { productId: number; sku: string; product: string; quantity: number; unitCost: number; returnedQuantity: number; returnableQuantity: number; receivedQuantity: number; remainingQuantity: number; trackingMode:TrackingMode };
+type ReturnSource = {receiptAllocationId:number;identityId:number;code:string;receiptReference:string;remainingQuantity:number;availableQuantity:number};
+type SourcePage = {items:ReturnSource[];page:number;totalPages:number;loading:boolean;error:boolean};
+type ReturnTrace = {receiptAllocationId:number;identityId:number;receiptReference:string;originalMovementId:number;outboundMovementId:number;quantity:number};
 type PurchaseReturn = { id: number; reference: string; reason: string; subtotal: number; recordedAt: string;
-  lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number }[] };
+  lines: { productId: number; sku: string; product: string; quantity: number; unitCost: number; allocations?:ReturnTrace[] }[] };
 type Receipt = { id:number|null; reference:string|null; legacy:boolean; receivedAt:string|null; receivedBy:string|null;
   lines:{productId:number;sku:string;product:string;quantity:number;movementId:number|null;allocations:Allocation[]}[] };
 const PAGE_SIZE = 25;
@@ -74,6 +77,10 @@ export class PurchasesComponent implements OnInit {
   returnReference = '';
   returnReason = '';
   returnQuantities: Record<number, number | null> = {};
+  readonly returnSources=signal<Partial<Record<number,SourcePage>>>({});
+  returnSourceQuantities:Record<number,number|null>={};
+  private readonly knownReturnSources=new Map<number,{productId:number;option:ReturnSource}>();
+  private returnSourceGeneration=0;
   readonly confirmation = signal<{ id: number; action: 'order' | 'receive' } | null>(null);
   readonly notice = signal('');
   readonly error = signal('');
@@ -373,19 +380,67 @@ export class PurchasesComponent implements OnInit {
     this.returnReference = '';
     this.returnReason = '';
     this.returnQuantities = {};
+    this.returnSourceQuantities={};
+    this.knownReturnSources.clear();
+    this.returnSources.set({});
+    this.returnSourceGeneration++;
+    const order=this.detail();
+    if(order){
+      for(const line of order.lines)
+        if(this.tracked(line)&&line.returnableQuantity>0)this.loadReturnSources(order.order.id,line.productId,0);
+    }
     this.error.set('');
     this.notice.set('');
     this.returnEditor.set(true);
+  }
+
+  loadReturnSources(orderId:number,productId:number,page:number):void{
+    const generation=this.returnSourceGeneration;
+    const existing=this.returnSources()[productId];
+    if(page<0||existing?.loading)return;
+    this.returnSources.update(all=>({...all,[productId]:{items:existing?.items??[],page,totalPages:existing?.totalPages??0,loading:true,error:false}}));
+    this.http.get<Page<ReturnSource>>('/api/purchases/'+orderId+'/return-options/'+productId,this.query(page,15))
+      .pipe(takeUntilDestroyed(this.destroy)).subscribe({
+        next:data=>{
+          if(this.detail()?.order.id!==orderId||this.returnSourceGeneration!==generation)return;
+          data.content.forEach(option=>this.knownReturnSources.set(option.receiptAllocationId,{productId,option}));
+          this.returnSources.update(all=>({...all,[productId]:{items:data.content,page,totalPages:data.totalPages,loading:false,error:false}}));
+        },
+        error:()=>{
+          if(this.returnSourceGeneration!==generation)return;
+          this.returnSources.update(all=>({...all,[productId]:{items:[],page,totalPages:0,loading:false,error:true}}));
+        },
+      });
+  }
+
+  sourceMax(source:ReturnSource):number{return Math.min(source.remainingQuantity,source.availableQuantity);}
+  trackedReturnTotal(productId:number):number{
+    return [...this.knownReturnSources.values()].filter(x=>x.productId===productId)
+      .reduce((sum,x)=>sum+(this.returnSourceQuantities[x.option.receiptAllocationId]??0),0);
   }
 
   hasReturnable(order: OrderDetail): boolean { return order.lines.some(line => line.returnableQuantity > 0); }
 
   saveReturn(order: OrderDetail): void {
     if (this.busy() || !this.returnReference.trim() || !this.returnReason.trim()) return;
+    const tracked=new Map<number,{receiptAllocationId:number;quantity:number}[]>();
+    for(const [id,row] of this.knownReturnSources){
+      const quantity=this.returnSourceQuantities[id];
+      if(!quantity)continue;
+      if(!Number.isSafeInteger(quantity)||quantity<1||quantity>this.sourceMax(row.option)){
+        this.error.set('Enter a whole quantity within both the original receipt and current stock limits.');return;
+      }
+      if(!tracked.has(row.productId))tracked.set(row.productId,[]);
+      tracked.get(row.productId)!.push({receiptAllocationId:id,quantity});
+    }
     const lines = order.lines.flatMap(line => {
-      const quantity = this.returnQuantities[line.productId];
-      return quantity ? [{ productId: line.productId, quantity }] : [];
+      const allocations=tracked.get(line.productId)??[];
+      const quantity=this.tracked(line)?allocations.reduce((sum,a)=>sum+a.quantity,0):this.returnQuantities[line.productId];
+      return quantity ? [{productId:line.productId,quantity,allocations}] : [];
     });
+    if(lines.reduce((n,line)=>n+line.allocations.length,0)>300){
+      this.error.set('Split this return into multiple records of no more than 300 receipt allocations.');return;
+    }
     if (!lines.length || lines.some(line => !Number.isSafeInteger(line.quantity) || line.quantity < 1 ||
       line.quantity > (order.lines.find(row => row.productId === line.productId)?.returnableQuantity ?? 0))) {
       this.error.set('Enter a whole number within the returnable quantity for at least one product.');
