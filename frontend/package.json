@@ -5,7 +5,7 @@
   "scripts": {
     "start": "ng serve --proxy-config proxy.conf.json",
     "build": "ng build",
-    "test": "ng test --watch=false"
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@angular/animations": "^20.0.0",

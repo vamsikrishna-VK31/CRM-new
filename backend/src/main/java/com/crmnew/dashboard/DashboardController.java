@@ -13,7 +13,9 @@ public class DashboardController {
  private final ProductRepository products;
  private final SaleRepository sales;
  private final ExpenseRepository expenses;
- public DashboardController(ContactRepository contacts,ProductRepository products,SaleRepository sales,ExpenseRepository expenses){this.contacts=contacts;this.products=products;this.sales=sales;this.expenses=expenses;}
+ private final DashboardOverviewService overview;
+ public DashboardController(ContactRepository contacts,ProductRepository products,SaleRepository sales,ExpenseRepository expenses, DashboardOverviewService overview){this.overview=overview;this.contacts=contacts;this.products=products;this.sales=sales;this.expenses=expenses;}
+ @GetMapping("/overview") public DashboardOverviewService.Overview overview(@RequestParam(defaultValue="30") int days){return overview.overview(days);}
  @GetMapping @Transactional(readOnly=true) public Map<String,Number> summary(){
  ZoneId zone=ZoneId.of("Asia/Kolkata");LocalDate today=LocalDate.now(zone);
  Instant end=today.plusDays(1).atStartOfDay(zone).toInstant();

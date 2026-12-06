@@ -1,0 +1,16 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      CRM_ADMIN_PASSWORD: ${CRM_ADMIN_PASSWORD:?Set CRM_ADMIN_PASSWORD in .env}
+      CRM_JWT_SECRET: ${CRM_JWT_SECRET:?Set CRM_JWT_SECRET in .env}
+    volumes:
+      - crm_data:/app/data
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - backend
+volumes:
+  crm_data:

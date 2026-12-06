@@ -45,8 +45,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+        run: npm ci --no-audit --no-fund
+      - name: Frontend tests
+        run: npm test
       - name: Production build
         run: npm run build
       - name: Frontend distribution

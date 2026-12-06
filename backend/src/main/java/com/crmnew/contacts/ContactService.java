@@ -16,6 +16,11 @@ public class ContactService {
  public Contact get(Contact.Kind kind,long id){return repo.findByIdAndKind(id,kind).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
  @Transactional public Contact create(Contact.Kind kind,Input input){Contact c=new Contact();c.kind=kind;apply(c,input);return repo.saveAndFlush(c);}
  @Transactional public Contact update(Contact.Kind kind,long id,Input input){Contact c=get(kind,id);if(!Objects.equals(c.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Record changed; reload before editing");apply(c,input);return repo.saveAndFlush(c);}
- @Transactional public void delete(Contact.Kind kind,long id){repo.delete(get(kind,id));}
+ @Transactional public void delete(Contact.Kind kind,long id){
+  Contact contact=repo.lockByIdAndKind(id,kind).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+  if(kind==Contact.Kind.CUSTOMER && repo.countLinkedSales(id)>0)
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"Customer has posted sales and cannot be deleted");
+  repo.delete(contact);
+ }
  private void apply(Contact c,Input i){c.name=i.name().trim();c.company=i.company();c.email=i.email();c.phone=i.phone();c.source=i.source();c.priority=i.priority();c.assignee=i.assignee();c.gstNumber=i.gstNumber();c.address=i.address();c.segment=i.segment();c.rating=i.rating();c.notes=i.notes();c.followUp=i.followUp();c.stage=c.kind==Contact.Kind.LEAD?(i.stage()==null?Contact.Stage.NEW:i.stage()):null;}
 }

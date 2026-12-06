@@ -1,0 +1,66 @@
+<div class="owner-dash">
+  <header class="dash-hero">
+    <div><div class="dash-kicker"><span></span> BUSINESS PULSE</div><h1>Business overview</h1><p>See what’s driving sales, cash flow, and inventory in one place.</p></div>
+    <div class="dash-hero-actions">
+      <div class="range-control" role="group" aria-label="Dashboard reporting period">@for(range of ranges;track range){<button type="button" [attr.aria-pressed]="days()===range" (click)="setRange(range)">{{range}} days</button>}</div>
+      <button mat-flat-button type="button" (click)="load()" [disabled]="loading()">Refresh</button>
+    </div>
+  </header>
+  @if(error()){<div class="dash-error" role="alert">{{error()}} <button type="button" (click)="load()">Try again</button></div>}
+  @if(loading()){<p class="dash-loading" role="status">Loading business data…</p>}
+  @if(data();as overview){
+    <section aria-labelledby="kpi-title">
+      <div class="dash-heading"><div><span class="eyebrow">PERFORMANCE</span><h2 id="kpi-title">Key metrics</h2></div><button mat-button (click)="showAll.set(!showAll())" [attr.aria-expanded]="showAll()">{{showAll()?'Show fewer metrics':'Show all metrics'}}</button></div>
+      <div class="dash-kpis">
+       @for(m of shownMetrics();track m.key){<article class="dash-tile">
+          <div class="dash-tile-top"><span [class]="'dash-icon '+m.tone" aria-hidden="true">{{m.icon}}</span><h3>{{m.label}}</h3></div>
+          <p>{{metricValue(m.key,overview.kpis[m.key]?.value)}}</p>
+          @if(deltaLabel(overview.kpis[m.key]?.changePct);as change){<small [class.positive]="(overview.kpis[m.key]?.changePct??0)>0" [class.negative]="(overview.kpis[m.key]?.changePct??0)<0">{{change}} vs previous period</small>}
+          @else {<small>{{overview.kpis[m.key]?.value==null?'Not yet measured':'No comparable prior period'}}</small>}
+       </article>}
+      </div>
+    </section>
+    <section aria-labelledby="trend-title">
+      <div class="dash-heading"><div><span class="eyebrow">BUSINESS INTELLIGENCE</span><h2 id="trend-title">What’s changing</h2></div><small class="muted">Data through {{shortDate(overview.asOf)}}</small></div>
+      <div class="dash-grid primary-grid">
+        <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Performance over time</h3><p>{{days()}}-day view · {{view()==='inventory'?'Counts':'INR'}}</p></div><div class="chart-tabs" role="group" aria-label="Trend view"><button [attr.aria-pressed]="view()==='financial'" (click)="view.set('financial')">Revenue</button><button [attr.aria-pressed]="view()==='operating'" (click)="view.set('operating')">Collections</button><button [attr.aria-pressed]="view()==='inventory'" (click)="view.set('inventory')">Orders &amp; stock</button></div></div>
+        @if(activeTrend()){
+          <div class="dash-legend" aria-hidden="true">@for(s of series();track s.name){<span><i></i>{{s.name}}</span>}</div>
+          <crm-dashboard-chart [labels]="dateLabels()" [series]="series()" [dark]="dark()" [currency]="view()!=='inventory'"/>
+        } @else {<p class="dash-empty">No activity for the selected measures in this period.</p>}
+        <details class="dash-data"><summary>View chart data and totals</summary><p>Revenue {{rupees(combined().revenue)}} · Net profit {{rupees(combined().netProfit)}} · Collections {{rupees(combined().collections)}} · Orders {{combined().orders}}.</p>
+          <div class="table-scroll" tabindex="0" aria-label="Daily performance table"><table><caption class="sr-text">Daily performance for this period</caption><thead><tr><th scope="col">Date</th><th scope="col">Revenue</th><th scope="col">Net profit</th><th scope="col">Gross profit</th><th scope="col">Collections</th><th scope="col">Expenses</th><th scope="col">Orders</th><th scope="col">Stock change</th></tr></thead><tbody>@for(p of overview.trend;track p.date){<tr><td>{{shortDate(p.date)}}</td><td>{{rupees(p.revenue)}}</td><td>{{rupees(p.netProfit)}}</td><td>{{rupees(p.grossProfit)}}</td><td>{{rupees(p.collections)}}</td><td>{{rupees(p.expenses)}}</td><td>{{p.orders}}</td><td>{{p.stockDelta}}</td></tr>}</tbody></table></div></details>
+        </article>
+        <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Lead pipeline</h3><p>Count by stage</p></div>@if(canOpen('Leads')){<button mat-button (click)="selectWorkspace.emit('Leads')">View leads</button>}</div><div class="dash-funnel">
+         @for(stage of overview.funnel;track stage.label){<div><span>{{pretty(stage.label)}}</span><span class="funnel-track" aria-hidden="true"><span [style.width.%]="100*stage.value/funnelMax()"></span></span><b>{{stage.value}}</b></div>}@empty{<p class="dash-empty">No lead stages are available.</p>}
+        </div></article>
+      </div>
+    </section>
+    <section aria-labelledby="action-title">
+      <div class="dash-heading"><div><span class="eyebrow">OPERATIONS</span><h2 id="action-title">Where to focus</h2></div></div>
+      <div class="dash-grid details-grid">
+       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Top products</h3><p>Ranked by sales revenue</p></div>@if(canOpen('Products')){<button mat-button (click)="selectWorkspace.emit('Products')">Products</button>}</div>
+        @for(product of overview.topProducts;track $index){<div class="dash-row"><div><b>{{product.label}}</b><small>{{product.quantity}} sold · {{rupees(product.profit)}} profit</small></div><strong>{{rupees(product.revenue)}}</strong></div>}@empty{<p class="dash-empty small">No product sales this period.</p>}
+       </article>
+       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Outstanding from customers</h3><p>Balances on posted sales</p></div>@if(canOpen('Payments')){<button mat-button (click)="selectWorkspace.emit('Payments')">Payments</button>}</div>
+        @for(debtor of overview.debtors;track $index){<div class="dash-row"><div><b>{{debtor.label}}</b></div><strong>{{rupees(debtor.value)}}</strong></div>}@empty{<p class="dash-empty small">No outstanding posted sales.</p>}
+       </article>
+       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Stock risks</h3><p>Products at or below reorder level</p></div>@if(canOpen('Inventory')){<button mat-button (click)="selectWorkspace.emit('Inventory')">Inventory</button>}</div>
+        @for(stock of overview.stockRisks;track stock.sku){<div class="dash-row"><div><b>{{stock.label}}</b><small>{{stock.sku}} · Reorder at {{stock.reorderLevel}}@if(stock.daysCover!=null){ · {{stock.daysCover}} days of stock}</small></div><strong>{{stock.quantity}} left</strong></div>}@empty{<p class="dash-empty small">No stock risks found.</p>}
+       </article>
+       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Recent activity</h3><p>Latest recorded changes</p></div></div>
+        @for(item of overview.activity;track $index){<div class="dash-row"><div><b>{{item.label}}</b><small>{{pretty(item.type)}}</small></div><span>{{shortDate(item.at)}}</span></div>}@empty{<p class="dash-empty small">No recent activity.</p>}
+       </article>
+      </div>
+    </section>
+    <section class="dash-grid details-grid" aria-label="Alerts and data coverage">
+      <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Alerts</h3><p>Signals from recorded business data</p></div></div>
+       @for(alert of overview.alerts;track $index){<div class="dash-row"><div><b>{{alert.title}}</b><small>{{alert.detail}}</small></div><span class="alert-severity">{{pretty(alert.severity)}}</span></div>}@empty{<p class="dash-empty small">No active alerts.</p>}
+      </article>
+      @if(!overview.coverage.invoices||!overview.coverage.customerGrowth){<article class="dash-panel dash-coverage"><div class="dash-panel-heading"><div><h3>Data coverage</h3><p>What this dashboard can and cannot measure</p></div></div><ul>
+       @if(!overview.coverage.invoices){<li>Invoice balances aren’t available. Pending collections reflect unpaid posted sales, not an invoice ledger.</li>}
+       @if(!overview.coverage.customerGrowth){<li>Customer growth isn’t measured because historical customer creation dates are unavailable.</li>}
+      </ul></article>}
+    </section>
+  }
+</div>

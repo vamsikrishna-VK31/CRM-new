@@ -1,0 +1,113 @@
+package com.crmnew.security;
+
+import jakarta.validation.constraints.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+class AccountService {
+    record Credentials(String username, String hash, AccountRole role, long version, boolean enabled) {}
+    record AuditView(Long id, String actor, String subject, String action, String detail, Instant recordedAt) {}
+    record View(Long id, long version, String username, AccountRole role, boolean enabled) {}
+    record Create(@NotBlank @Pattern(regexp = "[A-Za-z0-9_.@-]{3,80}") String username,
+                  @NotBlank @Size(min = 12, max = 72) String password, @NotNull AccountRole role) {}
+    record Update(@NotNull Long version, @NotNull AccountRole role, boolean enabled) {}
+
+    private final AccountRepository accounts;
+    private final PasswordEncoder encoder;
+    private final AccessAuditRepository audit;
+    private final String bootstrapHash;
+
+    AccountService(AccountRepository accounts, AccessAuditRepository audit, PasswordEncoder encoder, @Value("${crm.admin-password}") String password) {
+        this.accounts = accounts;
+        this.audit = audit;
+        this.encoder = encoder;
+        this.bootstrapHash = encoder.encode(requirePassword(password));
+    }
+
+    static String canonical(String name) { return name.strip().toLowerCase(Locale.ROOT); }
+
+    private static String requirePassword(String value) {
+        if (value == null || value.isBlank() || value.length() < 12
+                || value.getBytes(StandardCharsets.UTF_8).length > 72 || value.indexOf(0) >= 0) {
+            throw new IllegalArgumentException("Passwords require at least 12 characters and no more than 72 UTF-8 bytes");
+        }
+        return value;
+    }
+
+    @Transactional(readOnly = true)
+    Optional<Credentials> lookup(String username) {
+        if ("admin".equals(username)) {
+            return Optional.of(new Credentials("admin", bootstrapHash, AccountRole.SUPER_ADMIN, 0, true));
+        }
+        return accounts.findByUsername(username).map(a ->
+                new Credentials(a.username, a.passwordHash, a.role, a.version, a.enabled));
+    }
+
+    String fallbackHash() { return bootstrapHash; }
+
+    @Transactional(readOnly = true)
+    org.springframework.data.domain.Page<View> list(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return accounts.findAll(PageRequest.of(page, size, Sort.by("username"))).map(AccountService::view);
+    }
+
+    @Transactional
+    View create(Create input, String actor) {
+        String username = canonical(input.username());
+        if ("admin".equals(username) || accounts.findByUsername(username).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
+        }
+        CrmAccount account = new CrmAccount();
+        account.username = username;
+        try { account.passwordHash = encoder.encode(requirePassword(input.password())); }
+        catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage()); }
+        account.role = input.role();
+        account.enabled = true;
+        var saved = accounts.saveAndFlush(account);
+        audit(actor, saved, "ACCOUNT_CREATED");
+        return view(saved);
+    }
+
+    @Transactional
+    View update(long id, Update input, String actor) {
+        CrmAccount account = accounts.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (account.username.equals(actor)) throw new ResponseStatusException(HttpStatus.CONFLICT, "You cannot change your own access");
+        if (input.version() != account.version) throw new ResponseStatusException(HttpStatus.CONFLICT, "Reload this account before editing");
+        if (account.role == input.role() && account.enabled == input.enabled()) return view(account);
+        account.role = input.role();
+        account.enabled = input.enabled();
+        var saved = accounts.saveAndFlush(account);
+        audit(actor, saved, "ACCOUNT_ACCESS_CHANGED");
+        return view(saved);
+    }
+
+    @Transactional(readOnly = true)
+    org.springframework.data.domain.Page<AuditView> auditLog(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return audit.findAll(PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id")))
+                .map(x -> new AuditView(x.id, x.actor, x.subject, x.action, x.detail, x.recordedAt));
+    }
+
+    private void audit(String actor, CrmAccount account, String action) {
+        AccessAudit event = new AccessAudit();
+        event.actor = actor;
+        event.subject = account.username;
+        event.action = action;
+        event.detail = account.role.name() + (account.enabled ? ", enabled" : ", disabled");
+        event.recordedAt = Instant.now();
+        audit.save(event);
+    }
+
+    private static View view(CrmAccount a) { return new View(a.id, a.version, a.username, a.role, a.enabled); }
+}

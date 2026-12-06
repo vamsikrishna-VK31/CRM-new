@@ -1,0 +1,135 @@
+import { CurrencyPipe } from '@angular/common';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { Component, DestroyRef, Input, OnChanges, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
+import { A11yModule } from '@angular/cdk/a11y';
+import { MatButtonModule } from '@angular/material/button';
+import { Subscription, finalize } from 'rxjs';
+
+type InvoiceStatus = 'OPEN' | 'PART_PAID' | 'PAID';
+type Invoice = {
+  id: number; number: string; saleId: number; saleReference: string; customerId: number;
+  issuedDate: string; dueDate: string; subtotal: number; tax: number; total: number;
+  paid: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
+};
+type Page<T> = { content: T[]; totalElements: number; totalPages: number };
+type SaleChoice = { id: number; reference: string; total: number; paid: number };
+const PAGE_SIZE = 25;
+
+@Component({
+  selector: 'crm-invoices',
+  imports: [CurrencyPipe, FormsModule, A11yModule, MatButtonModule],
+  templateUrl: './invoices.component.html',
+  styleUrl: './invoices.component.css'
+})
+export class InvoicesComponent implements OnChanges {
+  @Input({ required: true }) token = '';
+  @Input() canIssue = true;
+  private readonly http = inject(HttpClient);
+  private readonly destroy = inject(DestroyRef);
+  private listRequest?: Subscription;
+  private saleRequest?: Subscription;
+
+  readonly rows = signal<Invoice[]>([]);
+  readonly saleChoices = signal<SaleChoice[]>([]);
+  readonly page = signal(0);
+  readonly totalPages = signal(0);
+  readonly count = signal(0);
+  readonly loading = signal(false);
+  readonly saving = signal(false);
+  readonly editing = signal(false);
+  readonly error = signal('');
+  readonly issueError = signal('');
+  readonly success = signal('');
+  saleId: number | null = null;
+  dueDate = '';
+
+  ngOnChanges(): void {
+    if (!this.token) return;
+    this.page.set(0);
+    this.load();
+  }
+
+  load(): void {
+    this.listRequest?.unsubscribe();
+    this.loading.set(true);
+    this.error.set('');
+    this.listRequest = this.http.get<Page<Invoice>>('/api/invoices', {
+      headers: this.headers(), params: { page: this.page(), size: PAGE_SIZE }
+    }).pipe(takeUntilDestroyed(this.destroy), finalize(() => this.loading.set(false))).subscribe({
+      next: value => {
+        this.rows.set(value.content);
+        this.count.set(value.totalElements);
+        this.totalPages.set(value.totalPages);
+      },
+      error: error => this.error.set(this.errorMessage(error, 'Unable to load invoices.'))
+    });
+  }
+
+  move(by: number): void {
+    const next = this.page() + by;
+    if (this.loading() || next < 0 || next >= this.totalPages()) return;
+    this.page.set(next);
+    this.load();
+  }
+
+  open(): void {
+    if (!this.canIssue || this.saving()) return;
+    this.saleId = null;
+    this.dueDate = '';
+    this.issueError.set('');
+    this.success.set('');
+    this.editing.set(true);
+    this.saleChoices.set([]);
+    this.saleRequest?.unsubscribe();
+    this.saleRequest = this.http.get<Page<SaleChoice>>('/api/sales', {
+      headers: this.headers(), params: { page: 0, size: 100 }
+    }).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: value => this.saleChoices.set(value.content),
+      error: () => this.saleChoices.set([])
+    });
+  }
+
+  close(): void {
+    if (!this.saving()) this.editing.set(false);
+  }
+
+  issue(): void {
+    if (!this.canIssue || this.saving()) return;
+    if (this.saleId === null || !Number.isSafeInteger(this.saleId) || this.saleId <= 0) {
+      this.issueError.set('Enter a valid posted sale ID.');
+      return;
+    }
+    this.saving.set(true);
+    this.issueError.set('');
+    const body = { saleId: this.saleId, ...(this.dueDate ? { dueDate: this.dueDate } : {}) };
+    this.http.post<Invoice>('/api/invoices', body, { headers: this.headers() })
+      .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.saving.set(false))).subscribe({
+        next: invoice => {
+          this.success.set(invoice.number + ' issued.');
+          this.editing.set(false);
+          this.page.set(0);
+          this.load();
+        },
+        error: error => this.issueError.set(this.errorMessage(error, 'Unable to issue the invoice. Refresh the invoice list before retrying.'))
+      });
+  }
+
+  chooseSale(id: string): void { this.saleId = id === '' ? null : Number(id); }
+
+  label(invoice: Invoice): string {
+    if (invoice.overdue) return 'Overdue';
+    return { OPEN: 'Open', PART_PAID: 'Part paid', PAID: 'Paid' }[invoice.status];
+  }
+
+  private headers(): HttpHeaders {
+    return new HttpHeaders({ Authorization: 'Bearer ' + this.token });
+  }
+
+  private errorMessage(error: HttpErrorResponse, fallback: string): string {
+    if (error.status === 403) return 'Your role does not have permission for this invoice action.';
+    const detail = error.error?.detail;
+    return typeof detail === 'string' && detail.trim() ? detail : fallback;
+  }
+}

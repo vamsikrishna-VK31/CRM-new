@@ -1,0 +1,120 @@
+import { ChangeDetectionStrategy, Component, effect, inject, input, signal, untracked } from '@angular/core';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+
+const roles = ['SUPER_ADMIN','BUSINESS_OWNER','MANAGER','SALES_EXECUTIVE','INVENTORY_MANAGER','ACCOUNTANT'] as const;
+type Role = typeof roles[number];
+interface Account { id: number; version: number; username: string; role: Role; enabled: boolean; }
+interface AuditEntry { id:number; actor:string; subject:string; action:string; detail:string; recordedAt:string; }
+interface AccountPage { content: Account[]; totalPages: number; }
+@Component({
+  selector:'crm-accounts',standalone:true,imports:[FormsModule,MatButtonModule],changeDetection:ChangeDetectionStrategy.OnPush,
+  styles:[`
+    .accounts{display:grid;gap:1rem}
+    .settings-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.8rem}
+    .role-editor{min-width:10rem}
+    .hint{margin:.6rem 0 1rem;color:var(--muted);line-height:1.55}
+    td input[type=checkbox]{width:auto}
+  `],
+  template:`
+    <div class="accounts">
+      <article class="panel">
+        <h2>Create an account</h2>
+        <p class="hint">Set an initial password and choose the minimum access the user needs. The bootstrap admin is managed by deployment settings.</p>
+        <form (ngSubmit)="create()">
+          <div class="settings-fields">
+            <label>Username <input name="accountUsername" [(ngModel)]="name" required minlength="3" maxlength="80" autocomplete="off"></label>
+            <label>Initial password <input name="initialPassword" [(ngModel)]="password" required type="password" minlength="12" maxlength="72" autocomplete="new-password"></label>
+            <label>Role <select name="newRole" [(ngModel)]="role">@for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</select></label>
+          </div>
+          <button mat-flat-button type="submit" [disabled]="saving()">Create account</button>
+        </form>
+      </article>
+      <article class="panel">
+        <div class="table-toolbar"><div><h2>Workspace accounts</h2><p class="hint">Changes to a role or sign-in status invalidate existing access tokens.</p></div><button mat-button (click)="load()" [disabled]="loading()">Refresh</button></div>
+        @if(status()){<p role="status">{{status()}}</p>}
+        @if(error()){<p class="error" role="alert">{{error()}}</p>}
+        @if(loading()){<p role="status">Loading accounts…</p>}
+        @else if(!accounts().length){<p class="empty">No additional accounts to show.</p>}
+        @else{
+          <div class="table-scroll"><table>
+            <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Sign-in enabled</th><th scope="col">Action</th></tr></thead>
+            <tbody>@for(a of accounts();track a.id){
+              <tr><td><strong>{{a.username}}</strong></td>
+                <td><select class="role-editor" [attr.aria-label]="'Role for '+a.username" [(ngModel)]="a.role">
+                  @for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</select></td>
+                <td><input type="checkbox" [attr.aria-label]="'Sign-in enabled for '+a.username" [(ngModel)]="a.enabled"></td>
+                <td><button mat-button [disabled]="saving()" (click)="save(a)">Save</button></td>
+              </tr>}
+            </tbody>
+          </table></div>
+        }
+        <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="page()+1>=totalPages()||loading()" (click)="move(1)">Next</button></div>
+      </article>
+      <article class="panel">
+        <div class="table-toolbar"><div><h2>Access audit log</h2><p class="hint">Latest account changes. Passwords are never shown or logged.</p></div><button mat-button (click)="loadAudit()">Refresh log</button></div>
+        @if(auditError()){<p class="error" role="alert">{{auditError()}}</p>}
+        @else if(!audit().length){<p class="empty">No account changes recorded.</p>}
+        @else{<div class="table-scroll" tabindex="0" aria-label="Account activity"><table>
+          <thead><tr><th scope="col">When</th><th scope="col">Actor</th><th scope="col">Account</th><th scope="col">Change</th></tr></thead>
+          <tbody>@for(event of audit();track event.id){<tr><td>{{when(event.recordedAt)}}</td><td>{{event.actor}}</td><td>{{event.subject}}</td><td>{{event.action==='ACCOUNT_CREATED'?'Account created':'Access changed'}} · {{event.detail}}</td></tr>}</tbody>
+        </table></div>}
+      </article>
+    </div>
+  `
+})
+export class AccountsComponent {
+  readonly token=input.required<string>();
+  private readonly http=inject(HttpClient);
+  readonly roles=roles;
+  readonly accounts=signal<Account[]>([]);
+  readonly audit=signal<AuditEntry[]>([]);
+  readonly auditError=signal('');
+  readonly page=signal(0);
+  readonly totalPages=signal(0);
+  readonly loading=signal(false);
+  readonly saving=signal(false);
+  readonly error=signal('');
+  readonly status=signal('');
+  name='';
+  password='';
+  role:Role='SALES_EXECUTIVE';
+
+  constructor(){effect(()=>{if(this.token())untracked(()=>{this.load();this.loadAudit()});});}
+  label(role:Role):string {return role.toLowerCase().split('_').map(p=>p[0].toUpperCase()+p.slice(1)).join(' ');}
+  private headers():HttpHeaders {return new HttpHeaders({Authorization:'Bearer '+this.token()});}
+  load():void {
+    this.error.set(''); this.loading.set(true);
+    this.http.get<AccountPage>('/api/admin/accounts?page='+this.page(),{headers:this.headers()}).subscribe({
+      next:r=>{this.accounts.set(r.content);this.totalPages.set(r.totalPages);this.loading.set(false);},
+      error:()=>{this.accounts.set([]);this.error.set('Unable to load accounts. Administrator access is required.');this.loading.set(false);}
+    });
+  }
+  when(date:string):string {return new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(new Date(date));}
+  loadAudit():void{
+    this.auditError.set('');
+    this.http.get<{content:AuditEntry[]}>('/api/admin/accounts/audit',{headers:this.headers()}).subscribe({
+      next:r=>this.audit.set(r.content),
+      error:()=>this.auditError.set('Unable to load account activity.')
+    });
+  }
+  move(by:number):void { this.page.update(n=>Math.max(0,n+by));this.load(); }
+  create():void{
+    if(this.saving())return;
+    const data={username:this.name.trim(),password:this.password,role:this.role};
+    this.password='';this.saving.set(true);this.error.set('');this.status.set('');
+    this.http.post<Account>('/api/admin/accounts',data,{headers:this.headers()}).subscribe({
+      next:r=>{this.saving.set(false);this.name='';this.status.set('Created '+r.username+'.');this.page.set(0);this.load();this.loadAudit();},
+      error:e=>{this.saving.set(false);this.error.set(e.status===409?'That username already exists.':'Could not create the account. Check the username and password requirements.');}
+    });
+  }
+  save(a:Account):void{
+    if(this.saving())return;
+    this.saving.set(true);this.error.set('');this.status.set('');
+    this.http.put<Account>('/api/admin/accounts/'+a.id,{version:a.version,role:a.role,enabled:a.enabled},{headers:this.headers()}).subscribe({
+      next:r=>{this.saving.set(false);this.status.set('Saved access for '+r.username+'.');this.load();this.loadAudit();},
+      error:e=>{this.saving.set(false);this.error.set(e.status===409?'Access cannot be changed for this account, or the account was modified. Refresh before retrying.':'Could not save account access.');}
+    });
+  }
+}

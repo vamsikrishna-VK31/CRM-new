@@ -1,3 +1,4 @@
+import {A11yModule} from '@angular/cdk/a11y';
 import {Component,OnChanges,OnDestroy,Input,inject,signal} from '@angular/core';
 import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {FormsModule} from '@angular/forms';
@@ -7,24 +8,24 @@ import {Subscription} from 'rxjs';
 type Sale={id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;postedAt:string};
 type Payment={id:number;saleId:number;reference:string;amount:number;method:string;recordedAt:string};
 type Page<T>={content:T[];totalElements:number};
-@Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule],template:`
+@Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule,A11yModule],template:`
 <article class="panel">
-<div class="table-toolbar"><div><h2>{{payments?'Payment history':'Posted sales'}}</h2><small>{{total()}} records</small></div><button mat-button (click)="load()">Refresh</button><button mat-flat-button (click)="open()">{{payments?'Record payment':'Post sale'}}</button></div>
+<div class="table-toolbar"><div><h2>{{payments?'Payment history':'Posted sales'}}</h2><small>{{total()}} records</small></div><button mat-button (click)="load()">Refresh</button>@if((payments&&canPay)||(!payments&&canPost)){<button mat-flat-button (click)="open()">{{payments?'Record payment':'Post sale'}}</button>}</div>
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
-@if(loading()){<p class="empty">Loading transactions…</p>} @else {
-<div class="table-scroll">@if(payments){<table><thead><tr><th>Reference</th><th>Sale ID</th><th>Method</th><th>Amount</th><th>Date</th></tr></thead><tbody>@for(p of receipts();track p.id){<tr><td>{{p.reference}}</td><td>{{p.saleId}}</td><td>{{p.method}}</td><td>{{p.amount|currency:'INR'}}</td><td>{{p.recordedAt|date:'medium'}}</td></tr>}</tbody></table>} @else {<table><thead><tr><th>Reference</th><th>Customer ID</th><th>Product ID</th><th>Warehouse</th><th>Qty</th><th>Tax</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Action</th></tr></thead><tbody>@for(s of sales();track s.id){<tr><td>{{s.reference}}</td><td>{{s.customerId}}</td><td>{{s.productId}}</td><td>{{s.warehouse}}</td><td>{{s.quantity}}</td><td>{{s.tax|currency:'INR'}}</td><td>{{s.total|currency:'INR'}}</td><td>{{s.paid|currency:'INR'}}</td><td>{{(s.total-s.paid)|currency:'INR'}}</td><td><button mat-button [disabled]="s.paid>=s.total" (click)="open(s.id)">Record payment</button></td></tr>}</tbody></table>}</div>
+@if(loading()){<p class="empty" role="status">Loading transactions…</p>} @else {
+<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(payments){<table><thead><tr><th>Reference</th><th>Sale ID</th><th>Method</th><th>Amount</th><th>Date</th></tr></thead><tbody>@for(p of receipts();track p.id){<tr><td>{{p.reference}}</td><td>{{p.saleId}}</td><td>{{p.method}}</td><td>{{p.amount|currency:'INR'}}</td><td>{{p.recordedAt|date:'medium'}}</td></tr>}</tbody></table>} @else {<table><thead><tr><th>Reference</th><th>Customer ID</th><th>Product ID</th><th>Warehouse</th><th>Qty</th><th>Tax</th><th>Total</th><th>Paid</th><th>Outstanding</th><th>Action</th></tr></thead><tbody>@for(s of sales();track s.id){<tr><td>{{s.reference}}</td><td>{{s.customerId}}</td><td>{{s.productId}}</td><td>{{s.warehouse}}</td><td>{{s.quantity}}</td><td>{{s.tax|currency:'INR'}}</td><td>{{s.total|currency:'INR'}}</td><td>{{s.paid|currency:'INR'}}</td><td>{{(s.total-s.paid)|currency:'INR'}}</td><td>@if(canPay){<button mat-button [disabled]="s.paid>=s.total" (click)="open(s.id)">Record payment</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>
 @if(total()===0){<div class="empty">No transactions yet.</div>}
 }
 <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()" (click)="move(1)">Next</button></div>
 </article>
-@if(editing()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Record transaction"><h2>{{payMode()?'Record payment':'Post sale'}}</h2><p>Posted transactions cannot be edited in this workspace.</p><form (ngSubmit)="save()"><div class="fields">
+@if(editing()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Record transaction" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="!busy()&&editing.set(false)"><h2>{{payMode()?'Record payment':'Post sale'}}</h2><p>Posted transactions cannot be edited in this workspace.</p><form (ngSubmit)="save()"><div class="fields">
 <label>Unique reference<input name="reference" [(ngModel)]="reference" required maxlength="80"></label>
 @if(payMode()){<label>Sale ID<input name="saleId" type="number" min="1" [(ngModel)]="saleId" required></label><label>Amount (INR)<input name="amount" type="number" min="0.01" step="0.01" [(ngModel)]="amount" required></label><label>Payment method<select name="method" [(ngModel)]="method">@for(m of methods;track m){<option [value]="m">{{m}}</option>}</select></label>}
 @else {<label>Customer ID<input name="customerId" type="number" min="1" [(ngModel)]="customerId" required></label><label>Product ID<input name="productId" type="number" min="1" [(ngModel)]="productId" required></label><label>Warehouse<input name="warehouse" [(ngModel)]="warehouse" required maxlength="80"></label><label>Quantity<input name="quantity" type="number" min="1" step="1" [(ngModel)]="quantity" required></label>}
 </div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="editing.set(false)">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Confirm transaction'}}</button></div></form></section></div>}
 `})
 export class SalesComponent implements OnChanges,OnDestroy {
- @Input({required:true}) token=''; @Input() payments=false;
+ @Input({required:true}) token=''; @Input() payments=false; @Input() canPost=true; @Input() canPay=true;
  private http=inject(HttpClient);private read?:Subscription;private write?:Subscription;
  sales=signal<Sale[]>([]);receipts=signal<Payment[]>([]);total=signal(0);page=signal(0);loading=signal(false);busy=signal(false);editing=signal(false);payMode=signal(false);error=signal('');
  reference='';saleId:number|null=null;customerId:number|null=null;productId:number|null=null;warehouse='';quantity=1;amount:number|null=null;method='CASH';methods=['CASH','UPI','BANK_TRANSFER','CREDIT_CARD'];

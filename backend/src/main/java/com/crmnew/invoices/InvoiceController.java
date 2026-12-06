@@ -1,0 +1,56 @@
+package com.crmnew.invoices;
+
+import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.*;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.security.Principal;
+
+@RestController
+@RequestMapping("/api/invoices")
+public class InvoiceController {
+    private final InvoiceService invoices;
+
+    public InvoiceController(InvoiceService invoices) {
+        this.invoices = invoices;
+    }
+
+    @GetMapping
+    public InvoiceService.InvoicePage list(@RequestParam(defaultValue = "0") int page,
+                                           @RequestParam(defaultValue = "25") int size) {
+        return invoices.list(page, size);
+    }
+
+    @GetMapping("/{id}")
+    public InvoiceService.InvoiceView get(@PathVariable long id) {
+        return invoices.get(id);
+    }
+
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public InvoiceService.InvoiceView issue(@Valid @RequestBody InvoiceService.IssueRequest request, Principal principal) {
+        return invoices.issue(request, principal.getName());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail businessFailure(ResponseStatusException exception) {
+        return ProblemDetail.forStatusAndDetail(exception.getStatusCode(),
+                exception.getReason() == null ? "Unable to complete the invoice operation." : exception.getReason());
+    }
+
+    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
+            MethodArgumentTypeMismatchException.class})
+    public ProblemDetail badRequest() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Check the sale ID, due date (YYYY-MM-DD), or page parameters.");
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail integrityConflict() {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The invoice conflicts with an existing record. Refresh to see whether it was issued.");
+    }
+}

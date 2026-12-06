@@ -1,0 +1,17 @@
+const core=['SUPER_ADMIN','BUSINESS_OWNER','MANAGER'];
+const finance=[...core,'ACCOUNTANT'];
+const relationship=[...core,'SALES_EXECUTIVE'];
+const stock=[...core,'INVENTORY_MANAGER'];
+const access:Record<string,readonly string[]>={
+ Dashboard:finance, Reports:finance, Invoices:finance, Payments:finance, Expenses:finance,
+ Leads:relationship, Customers:relationship, Tasks:relationship, Sales:[...relationship,'ACCOUNTANT'],
+ Products:[...stock,'ACCOUNTANT','SALES_EXECUTIVE'], Inventory:stock, Purchases:stock, Warehouses:stock,
+ Administration:['SUPER_ADMIN'], 'Business Intelligence':finance, 'Profit Analytics':finance,
+ Employees:core, Notifications:core,
+};
+export function isWorkspaceVisible(role:string,workspace:string){return access[workspace]?.includes(role)??false}
+export function canPostSales(role:string){return relationship.includes(role)}
+export function canRecordPayments(role:string){return finance.includes(role)}
+export function canIssueInvoices(role:string){return ['SUPER_ADMIN','BUSINESS_OWNER','ACCOUNTANT'].includes(role)}
+export function canManageCatalog(role:string){return stock.includes(role)}
+export function startingWorkspace(role:string){return isWorkspaceVisible(role,'Dashboard')?'Dashboard':isWorkspaceVisible(role,'Leads')?'Leads':isWorkspaceVisible(role,'Inventory')?'Inventory':'Dashboard'}

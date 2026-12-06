@@ -1,0 +1,162 @@
+<div class="purchase-grid">
+  <article class="panel purchase-hero">
+    <div>
+      <span class="purchase-kicker">Procure to receive</span>
+      <h2>Purchase orders</h2>
+      <p>Draft and track supplier orders. Receiving an order records stock in the selected warehouse.</p>
+    </div>
+    <div class="purchase-actions">
+      <button mat-stroked-button type="button" (click)="openForm('vendor')">Add vendor</button>
+      <button mat-flat-button type="button" (click)="openForm('purchase')">New purchase</button>
+    </div>
+  </article>
+
+  @if (notice()) { <p class="purchase-feedback" role="status">{{notice()}}</p> }
+  @if (error()) { <p class="error purchase-feedback" role="alert">{{error()}}</p> }
+
+  @if (form() === 'vendor') {
+    <form class="panel purchase-form" (ngSubmit)="saveVendor()" #vendorFields="ngForm">
+      <h2>Add a vendor</h2>
+      <div class="purchase-fields">
+        <label>Vendor code<input name="vendorCode" required maxlength="60" [(ngModel)]="vendorForm.code"></label>
+        <label>Vendor name<input name="vendorName" required maxlength="180" [(ngModel)]="vendorForm.name"></label>
+        <label>Email <small>optional</small><input name="vendorEmail" type="email" email maxlength="255" [(ngModel)]="vendorForm.email"></label>
+        <label>Phone <small>optional</small><input name="vendorPhone" type="tel" maxlength="50" [(ngModel)]="vendorForm.phone"></label>
+      </div>
+      <div class="purchase-actions purchase-actions-end">
+        <button type="button" mat-button (click)="closeForm()" [disabled]="busy()">Cancel</button>
+        <button mat-flat-button type="submit" [disabled]="busy() || vendorFields.invalid">Save vendor</button>
+      </div>
+    </form>
+  }
+
+  @if (form() === 'purchase') {
+    <form class="panel purchase-form" (ngSubmit)="savePurchase()" #purchaseFields="ngForm">
+      <h2>Draft purchase order</h2>
+      <div class="purchase-fields">
+        <label>Order reference <input name="orderReference" required maxlength="80" placeholder="e.g. PO-0016" [(ngModel)]="reference"></label>
+        <label>Vendor
+          <select name="orderVendor" required [(ngModel)]="vendorId">
+            <option [ngValue]="null">Choose a vendor</option>
+            @for (vendor of vendorOptions(); track vendor.id) {
+              <option [ngValue]="vendor.id">{{vendor.name}} ({{vendor.code}})</option>
+            }
+          </select>
+        </label>
+        <label>Warehouse code<input name="orderWarehouse" required maxlength="80" placeholder="Use an existing stock location code" [(ngModel)]="warehouse"></label>
+      </div>
+      @if (vendorLookupPage() + 1 < vendorLookupPages()) {
+        <button type="button" mat-button (click)="loadVendorOptions(vendorLookupPage() + 1)">Load more vendors</button>
+      }
+      @if (lookupError()) { <p class="error" role="alert">{{lookupError()}}</p> }
+      <h3>Products</h3>
+      @for (line of lines; track line; let i = $index) {
+        <fieldset class="purchase-line">
+          <legend>Line {{i + 1}}</legend>
+          <div class="purchase-fields purchase-line-fields">
+            <label>Product
+              <select [name]="'product'+i" required [ngModel]="line.productId" (ngModelChange)="selectProduct(line,$event)">
+                <option [ngValue]="null">Choose an active product</option>
+                @for (p of options(); track p.id) { <option [ngValue]="p.id">{{p.name}} ({{p.sku}})</option> }
+              </select>
+            </label>
+            <label>Quantity<input [name]="'quantity'+i" required type="number" min="1" max="1000000" step="1" [(ngModel)]="line.quantity"></label>
+            <label>Unit cost (INR)<input [name]="'cost'+i" required type="number" min="0" step="0.01" [(ngModel)]="line.unitCost"></label>
+            @if (lines.length > 1) { <button type="button" mat-button (click)="removeLine(i)" [attr.aria-label]="'Remove line ' + (i + 1)">Remove</button> }
+          </div>
+        </fieldset>
+      }
+      <div class="purchase-actions">
+        <button type="button" mat-stroked-button (click)="addLine()" [disabled]="lines.length >= 50">Add product line</button>
+        @if (productPage() + 1 < productPages()) { <button type="button" mat-button (click)="loadProducts(productPage() + 1)">Load more products</button> }
+      </div>
+      <div class="purchase-total"><span>Subtotal before tax</span><strong>{{subtotal | currency:'INR'}}</strong></div>
+      <div class="purchase-actions purchase-actions-end">
+        <button type="button" mat-button (click)="closeForm()" [disabled]="busy()">Cancel</button>
+        <button mat-flat-button type="submit" [disabled]="busy() || purchaseFields.invalid">Save draft</button>
+      </div>
+    </form>
+  }
+
+  @if (detail(); as data) {
+    <article class="panel">
+      <div class="table-toolbar">
+        <div><span class="purchase-kicker">Order details</span><h2>{{data.order.reference}}</h2></div>
+        <button type="button" mat-button [disabled]="busy()" (click)="detail.set(null); confirmation.set(null)">Close details</button>
+      </div>
+      <dl class="purchase-meta">
+        <div><dt>Vendor</dt><dd>{{data.order.vendor}}</dd></div>
+        <div><dt>Warehouse</dt><dd>{{data.order.warehouse}}</dd></div>
+        <div><dt>Status</dt><dd>{{statusText[data.order.status]}}</dd></div>
+        <div><dt>Subtotal before tax</dt><dd>{{data.order.subtotal | currency:'INR'}}</dd></div>
+      </dl>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Order product lines">
+        <table aria-label="Order product lines">
+          <thead><tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Quantity</th><th scope="col">Unit cost</th></tr></thead>
+          <tbody>@for (line of data.lines; track line.productId) {
+            <tr><td>{{line.product}}</td><td>{{line.sku}}</td><td>{{line.quantity}}</td><td>{{line.unitCost | currency:'INR'}}</td></tr>
+          }</tbody>
+        </table>
+      </div>
+      <div class="purchase-actions purchase-actions-end">
+        @if (!confirmation() && data.order.status === 'DRAFT') {
+          <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'order')" [disabled]="busy()">Mark ordered</button>
+        }
+        @if (!confirmation() && data.order.status === 'ORDERED') {
+          <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">Receive all stock</button>
+        }
+      </div>
+      @if (confirmation(); as pending) {
+        <div class="purchase-confirm">
+          <strong>{{pending.action === 'receive' ? 'Receive every line on this order?' : 'Mark this draft as ordered?'}}</strong>
+          <p>{{pending.action === 'receive' ? 'This adds the full quantity of each line to inventory. Only confirm after the goods have arrived.' : 'This changes the status in CRM. It does not send the order to the vendor.'}}</p>
+          <div class="purchase-actions">
+            <button type="button" mat-button (click)="confirmation.set(null)" [disabled]="busy()">Cancel</button>
+            <button type="button" mat-flat-button (click)="confirmTransition()" [disabled]="busy()">{{pending.action === 'receive' ? 'Confirm receipt' : 'Confirm ordered'}}</button>
+          </div>
+        </div>
+      }
+    </article>
+  }
+
+  <article class="panel" aria-labelledby="purchase-history-title">
+    <div class="table-toolbar"><h2 id="purchase-history-title">Order history</h2><button type="button" mat-button (click)="loadOrders()" [disabled]="loading()">Refresh</button></div>
+    @if (loading()) { <p class="purchase-copy" role="status">Loading purchase orders…</p> }
+    @else if (!orders().length) { <p class="purchase-copy">No orders yet. Add a vendor, then create the first draft.</p> }
+    @else {
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Purchase orders">
+        <table aria-label="Purchase orders">
+          <thead><tr><th scope="col">Reference</th><th scope="col">Vendor</th><th scope="col">Warehouse</th><th scope="col">Status</th><th scope="col">Subtotal</th><th scope="col">Created</th></tr></thead>
+          <tbody>@for (row of orders(); track row.id) {
+            <tr><td><button type="button" mat-button (click)="openOrder(row.id)">{{row.reference}}</button></td><td>{{row.vendor}}</td><td>{{row.warehouse}}</td><td><span class="purchase-status" [attr.data-status]="row.status">{{statusText[row.status]}}</span></td><td>{{row.subtotal | currency:'INR'}}</td><td>{{row.createdAt | date:'mediumDate'}}</td></tr>
+          }</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button type="button" mat-button [disabled]="page() === 0" (click)="movePage(-1)">Previous</button>
+        <span>Page {{page() + 1}} of {{totalPages()}}</span>
+        <button type="button" mat-button [disabled]="page() + 1 >= totalPages()" (click)="movePage(1)">Next</button>
+      </div>
+    }
+  </article>
+
+  <article class="panel" aria-labelledby="purchase-vendors-title">
+    <div class="table-toolbar"><h2 id="purchase-vendors-title">Vendors</h2></div>
+    @if (!vendors().length) { <p class="purchase-copy">No vendors recorded.</p> }
+    @else {
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Vendor directory">
+        <table aria-label="Vendor directory">
+          <thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Phone</th></tr></thead>
+          <tbody>@for (vendor of vendors(); track vendor.id) {
+            <tr><td>{{vendor.code}}</td><td>{{vendor.name}}</td><td>{{vendor.email || '—'}}</td><td>{{vendor.phone || '—'}}</td></tr>
+          }</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button type="button" mat-button [disabled]="vendorPage() === 0" (click)="loadVendors(vendorPage() - 1)">Previous</button>
+        <span>Page {{vendorPage() + 1}} of {{vendorPages()}}</span>
+        <button type="button" mat-button [disabled]="vendorPage() + 1 >= vendorPages()" (click)="loadVendors(vendorPage() + 1)">Next</button>
+      </div>
+    }
+  </article>
+</div>

@@ -1,0 +1,98 @@
+<article class="panel invoice-panel">
+  <div class="table-toolbar invoice-toolbar">
+    <div>
+      <h2>Issued invoices</h2>
+      <small>{{ count() }} invoices · Outstanding amounts follow recorded sale payments.</small>
+    </div>
+    <div class="invoice-actions">
+      <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
+      @if (canIssue) {
+        <button mat-flat-button type="button" (click)="open()">Issue invoice</button>
+      }
+    </div>
+  </div>
+  @if (error()) { <p class="error alert" role="alert">{{ error() }}</p> }
+  @if (success()) { <p class="invoice-success" role="status">{{ success() }}</p> }
+  @if (loading()) {
+    <p class="empty" role="status">Loading invoices…</p>
+  } @else if (rows().length > 0) {
+    <div class="table-scroll" tabindex="0" aria-label="Scrollable invoices">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Invoice</th><th scope="col">Posted sale</th><th scope="col">Issued</th>
+            <th scope="col">Due</th><th scope="col" class="number">Total</th>
+            <th scope="col" class="number">Paid</th><th scope="col" class="number">Outstanding</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (invoice of rows(); track invoice.id) {
+            <tr>
+              <td><strong>{{ invoice.number }}</strong></td>
+              <td>{{ invoice.saleReference }} <small>#{{ invoice.saleId }}</small></td>
+              <td><time [attr.datetime]="invoice.issuedDate">{{ invoice.issuedDate }}</time></td>
+              <td><time [attr.datetime]="invoice.dueDate">{{ invoice.dueDate }}</time></td>
+              <td class="number">{{ invoice.total | currency:'INR' }}</td>
+              <td class="number">{{ invoice.paid | currency:'INR' }}</td>
+              <td class="number"><strong>{{ invoice.outstanding | currency:'INR' }}</strong></td>
+              <td><span class="status" [class.overdue]="invoice.overdue" [class.paid]="invoice.status === 'PAID'">
+                {{ label(invoice) }}
+              </span></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else if (!error()) {
+    <div class="empty">
+      <strong>No invoices have been issued</strong>
+      <p>An invoice can be issued for an existing posted sale.</p>
+    </div>
+  }
+  @if (totalPages() > 1) {
+    <div class="pager">
+      <button mat-button type="button" [disabled]="loading() || page() === 0" (click)="move(-1)">Previous</button>
+      <span>Page {{ page() + 1 }} of {{ totalPages() }}</span>
+      <button mat-button type="button" [disabled]="loading() || page() + 1 >= totalPages()" (click)="move(1)">Next</button>
+    </div>
+  }
+</article>
+
+@if (editing()) {
+  <div class="modal-backdrop">
+    <section class="panel modal invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="invoice-title">Issue an invoice</h2>
+      <p>The invoice takes its total and tax from the posted sale. It does not charge or record a payment.</p>
+      <form (ngSubmit)="issue()" #invoiceForm="ngForm">
+        <div class="fields">
+          <label>Posted sale ID
+            <input cdkFocusInitial type="number" name="saleId" min="1" step="1" required [(ngModel)]="saleId">
+          </label>
+          <label>Due date
+            <input type="date" name="dueDate" [(ngModel)]="dueDate">
+            <small>Leave blank for 30 days after issue.</small>
+          </label>
+        </div>
+        @if (saleChoices().length > 0) {
+          <label>Or choose from recent sales
+            <select name="saleChoice" [value]="saleId ?? ''" (change)="chooseSale($any($event.target).value)">
+              <option value="">Select recent sale</option>
+              @for (sale of saleChoices(); track sale.id) {
+                <option [value]="sale.id">{{ sale.reference }} · #{{ sale.id }} · {{ sale.total | currency:'INR' }}</option>
+              }
+            </select>
+          </label>
+        }
+        @if (issueError()) { <p class="error alert invoice-issue-error" role="alert">{{ issueError() }}</p> }
+        <div class="form-actions">
+          <button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="saving() || invoiceForm.invalid">
+            {{ saving() ? 'Issuing…' : 'Issue invoice' }}
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+}

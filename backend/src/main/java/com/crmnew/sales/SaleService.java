@@ -20,7 +20,7 @@ public class SaleService {
  private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
  @Transactional public Sale post(SaleInput i,String actor){
  if(i.quantity()<1||i.quantity()>1000000000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
- contacts.findByIdAndKind(i.customerId(),Contact.Kind.CUSTOMER).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found"));
+ contacts.lockByIdAndKind(i.customerId(),Contact.Kind.CUSTOMER).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Customer not found"));
  Product p=products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found"));
  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
  Sale s=new Sale();s.reference=i.reference().trim();s.customerId=i.customerId();s.productId=p.id;s.warehouse=i.warehouse().trim().toUpperCase(Locale.ROOT);s.quantity=i.quantity();s.unitPrice=p.unitPrice;s.unitCost=p.unitCost;s.subtotal=money(p.unitPrice.multiply(BigDecimal.valueOf(i.quantity())));s.tax=money(s.subtotal.multiply(p.taxRate).movePointLeft(2));s.total=money(s.subtotal.add(s.tax));s.paid=BigDecimal.ZERO.setScale(2);s.postedAt=Instant.now();s.postedBy=actor;

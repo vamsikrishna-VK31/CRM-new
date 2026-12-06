@@ -1,0 +1,12 @@
+CREATE INDEX ix_contact_kind_stage_id ON crm_contact(kind, stage, id);
+CREATE INDEX ix_sale_posted ON crm_sale(posted_at, id);
+CREATE INDEX ix_sale_customer ON crm_sale(customer_id, id);
+CREATE INDEX ix_sale_product ON crm_sale(product_id, posted_at);
+CREATE INDEX ix_sale_payment_sale ON crm_sale_payment(sale_id, id);
+CREATE INDEX ix_sale_payment_recorded ON crm_sale_payment(recorded_at, id);
+CREATE INDEX ix_expense_date ON crm_expense(expense_date, id);
+CREATE INDEX ix_stock_product_warehouse ON crm_stock_movement(product_id, warehouse);
+CREATE INDEX ix_stock_change_date ON crm_stock_movement(recorded_at, id);
+CREATE INDEX ix_purchase_vendor ON crm_purchase_order(vendor_id, id);
+CREATE INDEX ix_task_state_due ON crm_task(state, due_date, id);
+CREATE INDEX ix_invoice_due ON crm_invoice(due_date, id);

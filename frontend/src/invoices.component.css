@@ -1,0 +1,14 @@
+:host { display: block; min-width: 0; }
+.invoice-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.invoice-toolbar small, td small, label small { color: var(--muted, #475569); }
+.invoice-modal form { margin-top: 1rem; }
+.invoice-modal > p { margin-top: .45rem; color: var(--muted, #475569); font-size: .9rem; }
+.invoice-success { color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: .6rem .8rem; border-radius: .6rem; margin-bottom: .7rem; font-size: .85rem; }
+.invoice-issue-error { margin-top: 1rem; }
+.status.paid { color: #065f46; background: #d1fae5; }
+.status.overdue { color: #991b1b; background: #fee2e2; }
+.number { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .invoice-toolbar { flex-direction: column; align-items: stretch; }
+  .invoice-actions { justify-content: flex-start; }
+}

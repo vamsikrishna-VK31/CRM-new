@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: ${CRM_DB_URL}
+    username: ${CRM_DB_USERNAME}
+    password: ${CRM_DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+    clean-disabled: true
+    user: ${CRM_DB_MIGRATION_USERNAME:${CRM_DB_USERNAME}}
+    password: ${CRM_DB_MIGRATION_PASSWORD:${CRM_DB_PASSWORD}}

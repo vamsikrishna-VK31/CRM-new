@@ -1,0 +1,14 @@
+package com.crmnew.security;
+
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "crm_account")
+class CrmAccount {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
+    @Version long version;
+    @Column(nullable = false, unique = true, length = 80) String username;
+    @Column(nullable = false, length = 100) String passwordHash;
+    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 32) AccountRole role;
+    @Column(nullable = false) boolean enabled;
+}

@@ -1,10 +1,44 @@
 # CRM-New
 
-Enterprise CRM and inventory platform. Initial implementation is a development foundation, not production-ready.
+Angular and Spring Boot CRM for a single business workspace. See the
+[repository audit](docs/repository-audit.md) for the verified baseline and the
+[release status](docs/release-status.md) for implemented workflows and remaining production gates.
 
-## Run
-Java 21, Maven, Node 22.12+.
-Set CRM_ADMIN_PASSWORD (12+ characters) and CRM_JWT_SECRET (32+ bytes). Run `mvn spring-boot:run` in backend. Run `npm install` and `npm start` in frontend.
+## Local development
 
-## Scope
-All 15 requested modules tracked in docs/roadmap.md.
+Use Java 21, Maven 3.9+, and Node 22.18+ (or Node 24). Set these secrets before starting:
+
+- `CRM_ADMIN_PASSWORD`: at least 12 characters and at most 72 UTF-8 bytes.
+- `CRM_JWT_SECRET`: at least 32 bytes. Generate a strong random secret and store it outside Git.
+
+Start the backend (`mvn spring-boot:run` in `backend`) and the frontend
+(`npm ci && npm start` in `frontend`). Open **http://localhost:4200**, then sign in as `admin`.
+H2 uses `backend/data` by default when Maven is launched from `backend`. Use sample data only for development.
+
+For a local container build, copy `.env.example` to `.env`, fill in the secrets and run
+`docker compose up --build`. Open **http://localhost:8080**. The example binds only to loopback.
+The named volume persists H2 data between restarts.
+
+## PostgreSQL profile
+
+Set `SPRING_PROFILES_ACTIVE=postgres`, `CRM_DB_URL`, `CRM_DB_USERNAME`,
+`CRM_DB_PASSWORD` and the same application secrets. Start against a
+**new empty database/schema**: Flyway applies the included versioned migrations and
+Hibernate validates the schema instead of updating it. Optional `CRM_DB_MIGRATION_USERNAME`
+and `CRM_DB_MIGRATION_PASSWORD` support separate DDL credentials. A restricted application account
+must have grants for the tables and identity sequences. These migrations do **not** import an existing H2
+database. Take a snapshot and reconcile transfers, balances and sales references before any data move.
+
+When upgrading this build, existing JWTs must be renewed by re-signing in. Account status
+and role changes invalidate that account's existing tokens. The bootstrap admin password is set
+from environment; additional role-scoped accounts are managed in Administration.
+
+## Verify locally
+
+- Backend: `cd backend && mvn verify`.
+- Frontend: `cd frontend && npm ci && npm test && npm run build`.
+- The browser uses the same-origin `/api/` proxy for both local development and the container sample.
+
+Never expose the loopback demo as production. Configure a trusted TLS ingress with shared rate limiting,
+database backups, metrics and alerting, separate secrets, reviewed operational controls, and the release
+gates in [release status](docs/release-status.md).

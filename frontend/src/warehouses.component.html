@@ -1,0 +1,111 @@
+<div class="warehouse-grid">
+  <article class="panel warehouse-hero">
+    <div><span class="warehouse-kicker">Stock locations</span><h2>Warehouse directory</h2>
+      <p>Register warehouse details and inspect stock balances from recorded inventory movements.</p>
+    </div>
+    <button mat-flat-button type="button" (click)="create()">Add warehouse</button>
+  </article>
+
+  @if (response()) { <p class="warehouse-feedback" role="status">{{response()}}</p> }
+  @if (failure()) { <p class="warehouse-feedback error" role="alert">{{failure()}}</p> }
+
+  @if (editor()) {
+    <form class="panel warehouse-form" (ngSubmit)="save()" #warehouseFields="ngForm">
+      <h2>{{editor() === 'edit' ? 'Edit warehouse' : 'Register warehouse'}}</h2>
+      <div class="warehouse-fields">
+        <label>Location code<input name="code" required maxlength="80" [(ngModel)]="draft.code" [readonly]="editor() === 'edit'"></label>
+        <label>Warehouse name<input name="name" required maxlength="180" [(ngModel)]="draft.name"></label>
+        <label>Address or location<input name="location" required maxlength="255" [(ngModel)]="draft.location"></label>
+        <label>Contact name<input name="contactName" maxlength="180" [(ngModel)]="draft.contactName"></label>
+        <label>Contact email<input name="contactEmail" type="email" email maxlength="255" [(ngModel)]="draft.contactEmail"></label>
+        <label>Directory status
+          <select name="active" [(ngModel)]="draft.active"><option [ngValue]="true">Active</option><option [ngValue]="false">Inactive</option></select>
+        </label>
+      </div>
+      <p class="warehouse-note">Location codes cannot be renamed after registration. Marking a location inactive changes its directory status only; it does not move stock or block the existing stock-entry workflow.</p>
+      <div class="warehouse-actions">
+        <button mat-button type="button" (click)="editor.set(null)" [disabled]="writing()">Cancel</button>
+        <button mat-flat-button type="submit" [disabled]="writing() || warehouseFields.invalid">Save warehouse</button>
+      </div>
+    </form>
+  }
+
+  @if (selected(); as code) {
+    <article class="panel" aria-labelledby="warehouse-balance-title">
+      <div class="table-toolbar"><div><span class="warehouse-kicker">Ledger balance</span><h2 id="warehouse-balance-title">Stock at {{code}}</h2></div>
+        <button mat-button type="button" (click)="closeStock()">Close balances</button>
+      </div>
+      @if (stockLoading()) { <p class="warehouse-copy" role="status">Loading stock balances…</p> }
+      @else if (stock(); as balance) {
+        @if (!balance.registered) { <p class="warehouse-copy">This code is used in stock movements but has no directory details.</p> }
+        @if (!balance.stock.content.length) { <p class="warehouse-copy">No non-zero stock balances at this location.</p> }
+        @else {
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Warehouse stock balances">
+            <table aria-label="Warehouse stock balances">
+              <thead><tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">On hand</th><th scope="col">Unit cost</th><th scope="col">Stock value</th></tr></thead>
+              <tbody>@for (row of balance.stock.content; track row.productId) {
+                <tr><td>{{row.product}} @if(!row.active) {<small>(inactive)</small>}</td><td>{{row.sku}}</td>
+                  <td>{{row.quantity | number}}</td><td>{{row.unitCost | currency:'INR'}}</td><td>{{row.valuation | currency:'INR'}}</td></tr>
+              }</tbody>
+            </table>
+          </div>
+          <p class="warehouse-copy warehouse-note">Stock value uses the catalog’s current unit cost, not historical receipt cost.</p>
+          <div class="pager">
+            <button type="button" mat-button [disabled]="stockPage() === 0" (click)="inspect(code, stockPage() - 1)">Previous</button>
+            <span>Page {{stockPage() + 1}} of {{balance.stock.totalPages}}</span>
+            <button type="button" mat-button [disabled]="stockPage() + 1 >= balance.stock.totalPages" (click)="inspect(code, stockPage() + 1)">Next</button>
+          </div>
+        }
+      }
+    </article>
+  }
+
+  <article class="panel" aria-labelledby="warehouse-registered-title">
+    <div class="table-toolbar">
+      <h2 id="warehouse-registered-title">Registered locations</h2>
+      <label class="warehouse-filter">Status <select name="directoryFilter" [(ngModel)]="status" (ngModelChange)="readDirectory(0)">
+        <option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option>
+      </select></label>
+    </div>
+    @if (loading()) { <p class="warehouse-copy" role="status">Loading warehouse locations…</p> }
+    @else if (!directory().length) { <p class="warehouse-copy">No registered locations match this filter.</p> }
+    @else {
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Registered warehouses">
+        <table aria-label="Registered warehouses">
+          <thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col">Location</th><th scope="col">Contact</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody>@for (row of directory(); track row.code) {
+            <tr><td>{{row.code}}</td><td>{{row.name}}</td><td>{{row.location}}</td><td>{{row.contactName || row.contactEmail || '—'}}</td>
+              <td><span class="warehouse-status" [attr.data-active]="row.active">{{row.active ? 'Active' : 'Inactive'}}</span></td>
+              <td><button mat-button type="button" (click)="inspect(row.code)" [attr.aria-label]="'View stock at ' + row.code">View stock</button>
+                  <button mat-button type="button" (click)="edit(row)" [attr.aria-label]="'Edit ' + row.code">Edit</button></td></tr>
+          }</tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button type="button" mat-button [disabled]="directoryPage() === 0" (click)="readDirectory(directoryPage() - 1)">Previous</button>
+        <span>Page {{directoryPage() + 1}} of {{directoryPages()}}</span>
+        <button type="button" mat-button [disabled]="directoryPage() + 1 >= directoryPages()" (click)="readDirectory(directoryPage() + 1)">Next</button>
+      </div>
+    }
+  </article>
+
+  <article class="panel" aria-labelledby="warehouse-legacy-title">
+    <div class="table-toolbar"><h2 id="warehouse-legacy-title">Unregistered stock locations</h2></div>
+    @if (legacyLoading()) { <p class="warehouse-copy" role="status">Loading recorded location codes…</p> }
+    @else if (!legacyCodes().length) { <p class="warehouse-copy">No stock movements reference unregistered codes.</p> }
+    @else {
+      <p class="warehouse-copy">These codes already appear in the inventory ledger. Register a code to add address and contact details without moving stock.</p>
+      <ul class="warehouse-legacy">
+        @for (code of legacyCodes(); track code) {
+          <li><strong>{{code}}</strong><div><button mat-button type="button" (click)="inspect(code)" [attr.aria-label]="'View stock at ' + code">View stock</button>
+            <button mat-button type="button" (click)="create(code)" [attr.aria-label]="'Register ' + code">Register</button></div></li>
+        }
+      </ul>
+      <div class="pager">
+        <button type="button" mat-button [disabled]="legacyPage() === 0" (click)="readLegacy(legacyPage() - 1)">Previous</button>
+        <span>Page {{legacyPage() + 1}} of {{legacyPages()}}</span>
+        <button type="button" mat-button [disabled]="legacyPage() + 1 >= legacyPages()" (click)="readLegacy(legacyPage() + 1)">Next</button>
+      </div>
+    }
+  </article>
+</div>

@@ -19,9 +19,17 @@ public class CatalogService {
  public CatalogService(ProductRepository products,StockMovementRepository movements){this.products=products;this.movements=movements;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private Product get(long id){return products.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
- private Product lock(long id){return products.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
- private ProductView view(Product p){long stock=movements.total(p.id);return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK");}
- @Transactional(readOnly=true) public Page<ProductView> list(int page,int size){return products.findAll(page(page,size)).map(this::view);}
+ private Product lock(long id){
+  var locked=products.lockById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+  // Other transactional workflows may already hold a lazy Product proxy.
+  return org.hibernate.Hibernate.unproxy(locked,Product.class);
+ }
+ private ProductView view(Product p){return view(p,movements.total(p.id));}
+ private ProductView view(Product p,long stock){return new ProductView(p.id,p.version,p.sku,p.name,p.barcode,p.category,p.brand,p.imageUrl,p.unitPrice,p.unitCost,p.taxRate,p.reorderLevel,p.active,stock,stock==0?"OUT_OF_STOCK":stock<=p.reorderLevel?"LOW_STOCK":"IN_STOCK");}
+ @Transactional(readOnly=true) public Page<ProductView> list(int page,int size){Page<Product> rows=products.findAll(page(page,size));if(rows.isEmpty())return rows.map(p->view(p,0));
+ Map<Long,Long> balances=new HashMap<>();
+ movements.totals(rows.getContent().stream().map(p->p.id).toList()).forEach(t->balances.put(t.getProductId(),t.getQuantity()));
+ return rows.map(p->view(p,balances.getOrDefault(p.id,0L)));}
  @Transactional(readOnly=true) public ProductView detail(long id){return view(get(id));}
  @Transactional public ProductView create(ProductInput input){Product p=new Product();apply(p,input);return view(products.saveAndFlush(p));}
  @Transactional public ProductView update(long id,ProductInput input){Product p=lock(id);if(!Objects.equals(p.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Stale product");apply(p,input);return view(products.saveAndFlush(p));}

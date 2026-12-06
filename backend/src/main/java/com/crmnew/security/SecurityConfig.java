@@ -1,23 +1,78 @@
 package com.crmnew.security;
+
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.nio.charset.StandardCharsets;
 import javax.crypto.spec.SecretKeySpec;
-import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.*;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.web.SecurityFilterChain;
-@Configuration public class SecurityConfig {
- @Bean PasswordEncoder passwordEncoder(){return new BCryptPasswordEncoder();}
- @Bean UserDetailsService users(@Value("${crm.admin-password}") String password,PasswordEncoder encoder){if(password.length()<12)throw new IllegalArgumentException("Admin password must have at least 12 characters"); return new InMemoryUserDetailsManager(User.withUsername("admin").password(encoder.encode(password)).roles("SUPER_ADMIN").build());}
- @Bean SecretKeySpec key(@Value("${crm.jwt-secret}") String secret){byte[] bytes=secret.getBytes(StandardCharsets.UTF_8);if(bytes.length<32)throw new IllegalArgumentException("JWT secret must have at least 32 bytes");return new SecretKeySpec(bytes,"HmacSHA256");}
- @Bean JwtEncoder encoder(SecretKeySpec key){return new NimbusJwtEncoder(new ImmutableSecret<>(key));}
- @Bean JwtDecoder decoder(SecretKeySpec key){return NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();}
- @Bean SecurityFilterChain filter(HttpSecurity http)throws Exception{return http.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS)).authorizeHttpRequests(a->a.requestMatchers("/api/auth/login").permitAll().anyRequest().hasAuthority("SCOPE_admin")).oauth2ResourceServer(o->o.jwt(j->{})).build();}
+
+@Configuration
+public class SecurityConfig {
+    static final String ISSUER = "urn:crm-new:identity", AUDIENCE = "crm-new-api";
+    private static final String ADMIN = "SCOPE_super_admin", OWNER = "SCOPE_business_owner",
+            MANAGER = "SCOPE_manager", SALES = "SCOPE_sales_executive",
+            INVENTORY = "SCOPE_inventory_manager", ACCOUNTANT = "SCOPE_accountant";
+
+    @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(12); }
+
+    @Bean SecretKeySpec key(@Value("${crm.jwt-secret}") String secret) {
+        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length < 32 || secret.isBlank()) throw new IllegalArgumentException("JWT secret must have at least 32 bytes");
+        return new SecretKeySpec(bytes, "HmacSHA256");
+    }
+
+    @Bean JwtEncoder encoder(SecretKeySpec key) { return new NimbusJwtEncoder(new ImmutableSecret<>(key)); }
+
+    @Bean JwtDecoder decoder(SecretKeySpec key, AccountService accounts) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+        var issuerAndTime = JwtValidators.createDefaultWithIssuer(ISSUER);
+        decoder.setJwtValidator(jwt -> {
+            var standard = issuerAndTime.validate(jwt);
+            if (standard.hasErrors()) return standard;
+            Object version = jwt.getClaims().get("account_version");
+            if (jwt.getSubject() != null && jwt.getAudience() != null && jwt.getAudience().contains(AUDIENCE)
+                    && jwt.getExpiresAt() != null && version instanceof Number number
+                    && accounts.lookup(jwt.getSubject()).filter(account -> account.enabled()
+                        && account.version() == number.longValue()
+                        && account.role().scope().equals(jwt.getClaims().get("scope"))).isPresent()) {
+                return OAuth2TokenValidatorResult.success();
+            }
+            return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Invalid account access", null));
+        });
+        return decoder;
+    }
+
+    @Bean SecurityFilterChain filter(HttpSecurity http) throws Exception {
+        // No cookie or HTTP session authenticates API writes; all use explicit bearer headers.
+        return http.csrf(c -> c.disable())
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(a -> a
+                    .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                    .requestMatchers("/api/admin/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasAuthority(ADMIN)
+                    .requestMatchers("/api/reports/employees", "/api/reports/employees/export").hasAnyAuthority(ADMIN, OWNER, MANAGER)
+                    .requestMatchers("/api/dashboard/**", "/api/reports/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers("/api/employees/**", "/api/notifications/**").hasAnyAuthority(ADMIN, OWNER, MANAGER)
+                    .requestMatchers("/api/leads/**", "/api/customers/**", "/api/tasks/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
+                    .requestMatchers(HttpMethod.GET, "/api/products/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
+                    .requestMatchers("/api/products/**", "/api/inventory/**", "/api/warehouses/**", "/api/purchases/**", "/api/vendors/**")
+                        .hasAnyAuthority(ADMIN, OWNER, MANAGER, INVENTORY)
+                    .requestMatchers(HttpMethod.POST, "/api/sales/*/payments").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.POST, "/api/invoices").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
+                    .requestMatchers("/api/payments/**", "/api/expenses/**", "/api/invoices/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.GET, "/api/sales/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, ACCOUNTANT)
+                    .requestMatchers("/api/sales/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
+                    .anyRequest().denyAll())
+                .oauth2ResourceServer(o -> o.jwt(j -> {})).build();
+    }
 }
