@@ -23,16 +23,22 @@ export class DashboardChart implements OnDestroy{
    void import('apexcharts').then(({default:ApexCharts})=>{
     if(t!==this.ticket)return;
     const fmt=new Intl.NumberFormat('en-IN',{notation:'compact',maximumFractionDigits:1});
-    const tip=new Intl.NumberFormat('en-IN',{style:currency?'currency':'decimal',currency:'INR',maximumFractionDigits:0});
+    const tip=new Intl.NumberFormat('en-IN',{style:currency?'currency':'decimal',currency:'INR',maximumFractionDigits:2});
+    const axisLabel=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',timeZone:'UTC'});
+    const stamps=labels.map(label=>Date.parse(label));
+    const useDates=stamps.every(Number.isFinite)&&series.every(item=>item.data.length===stamps.length);
+    const displaySeries=useDates?series.map(item=>({name:item.name,data:item.data.map((y,i)=>({x:stamps[i],y}))})):series;
     const opts:ApexOptions={
      chart:{type,height:270,toolbar:{show:false},zoom:{enabled:false},fontFamily:'inherit',foreColor:dark?'#b2c1da':'#536381',animations:{enabled:false},parentHeightOffset:0},
-     series,colors:dark?['#82adff','#4bdfbf','#f7b956']:['#315efb','#05816a','#a45804'],
-     xaxis:{categories:labels,tickAmount:Math.min(labels.length,7),axisBorder:{show:false},axisTicks:{show:false},labels:{rotate:0,hideOverlappingLabels:true,trim:true}},
+     series:displaySeries,colors:dark?['#82adff','#4bdfbf','#f7b956']:['#315efb','#05816a','#a45804'],
+     xaxis:useDates
+      ?{type:'datetime',axisBorder:{show:false},axisTicks:{show:false},labels:{datetimeUTC:true,hideOverlappingLabels:true,formatter:(value,ts)=>ts==null?value:axisLabel.format(ts)}}
+      :{categories:labels,tickAmount:Math.min(labels.length,7),axisBorder:{show:false},axisTicks:{show:false},labels:{rotate:0,hideOverlappingLabels:true,trim:true}},
      yaxis:{labels:{formatter:v=>(currency?'₹':'')+fmt.format(v)}},
      grid:{borderColor:dark?'#2b3b57':'#e3eaf5',strokeDashArray:4},
-     stroke:{curve:'smooth',width:type==='bar'?0:2.6},
+     stroke:{curve:'straight',width:type==='bar'?0:2.5},
      fill:type==='area'?{type:'gradient',gradient:{opacityFrom:.25,opacityTo:.02,stops:[0,96]}}:{opacity:1},
-     legend:{show:false},dataLabels:{enabled:false},tooltip:{theme:dark?'dark':'light',shared:true,intersect:false,y:{formatter:v=>tip.format(v)}}
+     legend:{show:false},dataLabels:{enabled:false},tooltip:{theme:dark?'dark':'light',shared:true,intersect:false,x:{format:'dd MMM yyyy'},y:{formatter:v=>tip.format(v)}}
     };
     const chart=new ApexCharts(el,opts);this.active=chart;
     void chart.render().catch(()=>{if(t===this.ticket)this.error.set(true);});

@@ -3,16 +3,17 @@ import {HttpClient,HttpErrorResponse,HttpHeaders} from '@angular/common/http';
 import {MatButtonModule} from '@angular/material/button';
 import {Subscription} from 'rxjs';
 import {DashboardChart} from './dashboard-chart';
+import {WorkspaceIcon} from './workspace-icon';
 import {isWorkspaceVisible} from './workspace-access';
-import {Days,Overview,Point,deltaLabel,rupees,shortDate,totals} from './dashboard-data';
+import {Days,Overview,Point,deltaLabel,rupees,shortDate,totals,relativeTrendPoints} from './dashboard-data';
 
 const metrics=[
- {key:'totalRevenue',label:'Revenue',icon:'↗',tone:'blue'}, {key:'netProfit',label:'Net profit',icon:'∿',tone:'teal'},
- {key:'pendingCollections',label:'Pending collections',icon:'₹',tone:'amber'}, {key:'inventoryValue',label:'Inventory value',icon:'◇',tone:'violet'},
- {key:'grossProfit',label:'Gross profit',icon:'↗',tone:'teal'}, {key:'todaySales',label:'Today’s sales',icon:'↗',tone:'blue'},
- {key:'monthlySales',label:'Monthly sales',icon:'↗',tone:'blue'}, {key:'outstandingInvoices',label:'Outstanding invoices',icon:'▤',tone:'amber'}
+ {key:'totalRevenue',label:'Revenue',icon:'chart',tone:'blue'}, {key:'netProfit',label:'Net profit',icon:'chart',tone:'teal'},
+ {key:'pendingCollections',label:'Pending collections',icon:'wallet',tone:'amber'}, {key:'inventoryValue',label:'Inventory value',icon:'stock',tone:'violet'},
+ {key:'grossProfit',label:'Gross profit',icon:'chart',tone:'teal'}, {key:'todaySales',label:'Today’s sales',icon:'chart',tone:'blue'},
+ {key:'monthlySales',label:'Monthly sales',icon:'chart',tone:'blue'}, {key:'outstandingInvoices',label:'Outstanding invoices',icon:'note',tone:'amber'}
 ];
-@Component({selector:'crm-owner-dashboard',imports:[DashboardChart,MatButtonModule],templateUrl:'./dashboard.component.html'})
+@Component({selector:'crm-owner-dashboard',imports:[DashboardChart,MatButtonModule,WorkspaceIcon],templateUrl:'./dashboard.component.html'})
 export class DashboardComponent implements OnInit,OnDestroy {
  readonly token=input.required<string>();
  readonly dark=input(false);
@@ -25,7 +26,22 @@ export class DashboardComponent implements OnInit,OnDestroy {
  readonly loading=signal(false);readonly error=signal('');readonly showAll=signal(false);
  readonly view=signal<'financial'|'operating'|'inventory'>('financial');
  readonly shownMetrics=computed(()=>this.showAll()?metrics:metrics.slice(0,4));
- readonly dateLabels=computed(()=>this.data()?.trend.map(x=>shortDate(x.date))??[]);
+ readonly dateLabels=computed(()=>this.data()?.trend.map(x=>x.date)??[]);
+ readonly sparks=computed(()=>{
+  const points=this.data()?.trend??[];
+  return {totalRevenue:relativeTrendPoints(points.map(x=>x.revenue)),netProfit:relativeTrendPoints(points.map(x=>x.netProfit)),grossProfit:relativeTrendPoints(points.map(x=>x.grossProfit))};
+ });
+ spark(key:string){const s=this.sparks();return key==='totalRevenue'||key==='netProfit'||key==='grossProfit'?s[key]:null;}
+ readonly priorities=computed(()=>{
+  const d=this.data();if(!d)return [];
+  const outstanding=d.kpis['outstandingInvoices']?.value;
+  const riskCount=d.stockRisks.length;
+  return [
+   ...(typeof outstanding==='number'&&outstanding>0?[{title:'Unpaid invoices',value:this.metricValue('outstandingInvoices',outstanding),workspace:'Invoices',tone:'amber',icon:'note'}]:[]),
+   ...((d.kpis['pendingCollections']?.value??0)>0?[{title:'Payments to collect',value:rupees(d.kpis['pendingCollections'].value),workspace:'Payments',tone:'blue',icon:'wallet'}]:[]),
+   ...(riskCount>0?[{title:'Stock risks shown',value:String(riskCount),workspace:'Inventory',tone:'teal',icon:'stock'}]:[]),
+  ].filter(item=>this.canOpen(item.workspace));
+ });
  readonly series=computed(()=>{
   const values=this.data()?.trend??[]; const pick=(name:string,key:keyof Omit<Point,'date'>)=>({name,data:values.map(v=>v[key])});
   switch(this.view()){

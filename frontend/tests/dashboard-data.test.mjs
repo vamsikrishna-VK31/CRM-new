@@ -48,3 +48,11 @@ test('workspace defaults and mutation affordances follow assigned roles', async 
  assert.equal(canIssueInvoices('ACCOUNTANT'),true);
  assert.equal(canIssueInvoices('MANAGER'),false);
 });
+
+test('sparklines show only real variation and preserve left-to-right order', async () => {
+ const {relativeTrendPoints}=await import('../src/dashboard-data.ts');
+ assert.equal(relativeTrendPoints([]),null);
+ assert.equal(relativeTrendPoints([2,2]),null);
+ assert.equal(relativeTrendPoints([0,NaN]),null);
+ assert.equal(relativeTrendPoints([5,-5,5]),'3.0,4.0 36.0,28.0 69.0,4.0');
+});
