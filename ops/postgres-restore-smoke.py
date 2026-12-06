@@ -38,6 +38,10 @@ def run(mode, port):
         request("/invoices", {"saleId": sale}, 201)
         request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
                 "method": "BANK_TRANSFER"}, 201)
+        request("/admin/notification-sandbox", {"requestId": "8af527d3-dfe8-4278-956a-c5567d481fbd",
+                "channel": "SMS", "scenario": "SUPPRESS"})
+        request("/admin/payment-sandbox", {"requestId": "68db5489-b395-4f15-a7a2-0c1b96b79161",
+                "scenario": "DUPLICATE_EVENT"})
     else:
         report = request("/reports/invoices")
         rows = report["rows"]
@@ -45,6 +49,8 @@ def run(mode, port):
         # The invoice report schema places the paid and outstanding amounts after credits.
         assert Decimal(str(rows[0][8])) == 40 and Decimal(str(rows[0][9])) == 60, "Restored invoice amounts differ"
         assert request("/products/lookup?code=RESTORE-1"), "Expected the restored product"
+        assert request("/admin/notification-sandbox")["messages"][0]["status"] == "SUPPRESSED"
+        assert request("/admin/payment-sandbox")["runs"][0]["status"] == "DUPLICATE_IGNORED"
         print("Restored PostgreSQL app passed login, invoice reporting, and catalog lookup.")
 
 

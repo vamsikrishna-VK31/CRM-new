@@ -175,6 +175,27 @@ def main():
         expect(first.get_by_role("heading", name="Account security", exact=True)).to_be_visible()
         expect(first.get_by_text("Authenticator is enabled.", exact=True)).to_be_visible()
         expect(first.locator(".shell")).to_have_class(re.compile(r"\bdark\b"))
+
+        if os.environ.get("CRM_SMOKE_INTEGRATION_SANDBOX") == "1":
+            assert api.request("/admin/notification-sandbox")["enabled"]
+            assert api.request("/admin/payment-sandbox")["enabled"]
+            last.get_by_role("link", name="Administration", exact=True).click()
+            delivery = last.get_by_role("article", name="Email and SMS sandbox")
+            delivery.get_by_role("button", name="Check notification sandbox", exact=True).click()
+            delivery.get_by_label("Delivery channel", exact=True).select_option("SMS")
+            delivery.get_by_label("Delivery scenario", exact=True).select_option("RETRY_ONCE")
+            delivery.get_by_role("button", name="Run synthetic delivery", exact=True).click()
+            expect(delivery.get_by_role("cell", name="Retry pending", exact=True)).to_be_visible()
+            delivery.get_by_role("button", name="Retry simulated delivery", exact=True).click()
+            expect(delivery.get_by_role("cell", name="Simulated delivery complete", exact=True)).to_be_visible()
+
+            payment = last.get_by_role("article", name="Payment reconciliation sandbox")
+            payment.get_by_role("button", name="Check payment sandbox", exact=True).click()
+            payment.get_by_label("Payment scenario", exact=True).select_option("DUPLICATE_EVENT")
+            payment.get_by_role("button", name="Run synthetic payment test", exact=True).click()
+            expect(payment.get_by_role("cell", name="Duplicate ignored", exact=True)).to_be_visible()
+            assert api.request("/admin/notification-sandbox")["messages"]
+            assert api.request("/admin/payment-sandbox")["runs"]
         assert not errors, errors
         browser.close()
     print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quote reviews, analytics, MFA, and workspace reload.")

@@ -103,6 +103,11 @@ SELECT 'manual operating cash evidence', count(*), coalesce(sum(amount),0) FROM 
 SELECT 'inventory value observations', count(*), coalesce(sum(value_amount),0) FROM public.crm_inventory_valuation_observation;
 SELECT 'authenticator enrollments', count(*), 0 FROM public.crm_account_protection WHERE authenticator_secret IS NOT NULL;
 SELECT 'role action restrictions', count(*), 0 FROM public.crm_role_write_restriction WHERE restricted;
+SELECT 'synthetic notification deliveries', status, count(*), sum(attempts)
+FROM public.crm_notification_sandbox_delivery GROUP BY status ORDER BY status;
+SELECT 'synthetic payment runs', count(*), coalesce(sum(matched_amount),0), coalesce(sum(events_seen),0)
+FROM public.crm_payment_sandbox_run;
+SELECT 'synthetic sign-in links', count(*), 0 FROM public.crm_sso_sandbox_identity;
 SELECT 'customer shipments', count(*), 0 FROM public.crm_sales_shipment;
 SELECT 'customer shipment units', count(*), coalesce(sum(quantity),0) FROM public.crm_sales_shipment_line;
 SELECT 'customer shipment total', count(*), coalesce(sum(subtotal+tax),0) FROM public.crm_sales_shipment_line;

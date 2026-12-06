@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, signal, untr
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { IntegrationSandboxComponent } from './integration-sandbox.component';
 
 const roles = ['SUPER_ADMIN','BUSINESS_OWNER','MANAGER','SALES_EXECUTIVE','INVENTORY_MANAGER','ACCOUNTANT'] as const;
 type Role = typeof roles[number];
@@ -10,7 +11,7 @@ interface Restriction { role:Role; capability:string; version:number|null; restr
 interface AuditEntry { id:number; actor:string; subject:string; action:string; detail:string; recordedAt:string; }
 interface AccountPage { content: Account[]; totalPages: number; }
 @Component({
-  selector:'crm-accounts',standalone:true,imports:[FormsModule,MatButtonModule],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'crm-accounts',standalone:true,imports:[FormsModule,MatButtonModule,IntegrationSandboxComponent],changeDetection:ChangeDetectionStrategy.OnPush,
   styles:[`
     .accounts{display:grid;gap:1rem}
     .settings-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.8rem}
@@ -93,6 +94,7 @@ interface AccountPage { content: Account[]; totalPages: number; }
         </table></div>}
       </article>
     </div>
+    <crm-integration-sandbox [token]="token()"/>
   `
 })
 export class AccountsComponent {

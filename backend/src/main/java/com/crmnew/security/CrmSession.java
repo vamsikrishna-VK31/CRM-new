@@ -14,4 +14,5 @@ class CrmSession {
     @Column(nullable = false) Instant expiresAt;
     @Column(nullable = false) Instant rotatedAt;
     Instant revokedAt;
+    @Column(length = 64) String sandboxRevision;
 }

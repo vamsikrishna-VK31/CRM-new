@@ -21,8 +21,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/auth")
 public class AuthController {
     private static final String COOKIE = "crm_refresh";
+    private static final String SSO_STATE = "crm_sso_sandbox_state", SSO_PATH = "/api/auth/sso-sandbox";
     private static final long ACCESS_SECONDS = 1800;
     record Login(@NotBlank @Size(max = 80) String username, @NotBlank @Size(max = 72) String password, @jakarta.validation.constraints.Pattern(regexp="[0-9]{6}") String code) {}
+    record SsoChallenge(String nonce, String issuer, String clientId) {}
+    record SsoExchange(@NotBlank @Size(max=8192) String idToken,
+                       @jakarta.validation.constraints.Pattern(regexp="[0-9]{6}") String code) {}
     record AuthResult(String token, String role, String username, long expiresIn) {}
     private final AccountService accounts;
     private final PasswordEncoder passwords;
@@ -31,15 +35,17 @@ public class AuthController {
     private final SessionService sessions;
     private final AccountProtectionService protection;
     private final boolean secureCookie;
+    private final SsoSandbox sso;
 
     AuthController(AccountService accounts, PasswordEncoder passwords, JwtEncoder encoder, LoginThrottle throttle,
-                   SessionService sessions, AccountProtectionService protection, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
+                   SessionService sessions, AccountProtectionService protection, SsoSandbox sso, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
         this.accounts = accounts;
         this.passwords = passwords;
         this.encoder = encoder;
         this.throttle = throttle;
         this.sessions = sessions;
         this.protection = protection;
+        this.sso = sso;
         this.secureCookie = secureCookie;
     }
 
@@ -55,6 +61,30 @@ public class AuthController {
         if (user == null || !user.enabled() || !matches) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         protection.verifyLogin(user,input.code());
         return reply(sessions.signIn(user, priorCookie));
+    }
+
+    @PostMapping("/sso-sandbox/challenge")
+    ResponseEntity<SsoChallenge> ssoChallenge(@RequestHeader(name="X-CRM-Session-Request",required=false) String marker,
+                                              HttpServletRequest request) {
+        sso.requireEnabled();
+        requireBrowserMarker(marker);
+        throttle.record(request.getRemoteAddr());
+        var challenge = sso.start();
+        String binding = ResponseCookie.from(SSO_STATE, challenge.browserSecret()).httpOnly(true).secure(secureCookie)
+                .sameSite("Strict").path(SSO_PATH).maxAge(Duration.ofMinutes(2)).build().toString();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header(HttpHeaders.SET_COOKIE, binding)
+                .body(new SsoChallenge(challenge.nonce(), challenge.issuer(), challenge.clientId()));
+    }
+
+    @PostMapping("/sso-sandbox/exchange")
+    ResponseEntity<AuthResult> ssoExchange(@Valid @RequestBody SsoExchange exchange, HttpServletRequest request,
+                                          @RequestHeader(name="X-CRM-Session-Request",required=false) String marker,
+                                          @CookieValue(name=SSO_STATE,required=false) String state,
+                                          @CookieValue(name=COOKIE,required=false) String priorCookie) {
+        sso.requireEnabled();
+        requireBrowserMarker(marker);
+        throttle.record(request.getRemoteAddr());
+        return reply(sso.exchange(exchange.idToken(), state, exchange.code(), priorCookie));
     }
 
     @PostMapping("/refresh")

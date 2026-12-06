@@ -118,6 +118,9 @@ jobs:
       COMPOSE_PROJECT_NAME: crm-ci-smoke
       CRM_SMOKE_DISPOSABLE: '1'
       CRM_SMOKE_ORIGIN: http://127.0.0.1:8080
+      CRM_SMOKE_INTEGRATION_SANDBOX: '1'
+      CRM_NOTIFICATION_SANDBOX_ENABLED: 'true'
+      CRM_PAYMENT_SANDBOX_ENABLED: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

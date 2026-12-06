@@ -37,6 +37,7 @@ start_api(){
   (cd "$work"; exec env -i PATH="$PATH" HOME="$work" CRM_ADMIN_USERNAME="$CRM_ADMIN_USERNAME" \
     CRM_ADMIN_PASSWORD="$CRM_ADMIN_PASSWORD" CRM_JWT_SECRET="$CRM_JWT_SECRET" \
     CRM_DB_USERNAME="$CRM_DB_USERNAME" CRM_DB_PASSWORD="$CRM_DB_PASSWORD" \
+    CRM_NOTIFICATION_SANDBOX_ENABLED=true CRM_PAYMENT_SANDBOX_ENABLED=true \
     CRM_DB_URL="jdbc:postgresql://127.0.0.1:$port/$1" java -jar "$jar" \
     --spring.profiles.active=postgres --server.address=127.0.0.1 --server.port="$api_port") > "$work/api.log" 2>&1 &
   api=$!
