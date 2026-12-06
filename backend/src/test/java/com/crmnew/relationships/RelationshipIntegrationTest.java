@@ -55,7 +55,17 @@ class RelationshipIntegrationTest {
         for(String method: java.util.List.of("BANK_TRANSFER","UPI","CREDIT_CARD")){
             postRecord(bearer, "/api/sales/"+sold+"/payments", Map.of("reference","REL-PAY","amount",40,"method",method), 400);
         }
-        postRecord(bearer, "/api/sales/"+sold+"/payments", Map.of("reference","REL-PAY","amount",40,"method","CASH"), 201);
+        long receipt=postRecord(bearer, "/api/sales/"+sold+"/payments",
+                Map.of("reference","REL-PAY","amount",40,"method","CASH"), 201).get("id").asLong();
+        String pdf="/api/payments/"+receipt+"/receipt";
+        mvc.perform(get(pdf)).andExpect(status().isUnauthorized());
+        mvc.perform(get(pdf).header("Authorization",bearer)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(header().string("Content-Disposition","attachment; filename=\"cash-receipt-"+receipt+".pdf\""))
+            .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("INR 40.00")));
+        mvc.perform(get("/api/payments/9223372036854775807/receipt").header("Authorization",bearer))
+            .andExpect(status().isNotFound());
         postRecord(bearer, "/api/sales", Map.of("reference","REL-OTHER","customerId",other.get("id").asLong(),
                 "productId",product,"warehouse","MAIN","quantity",1),201);
         postRecord(bearer,"/api/sales-returns",Map.of("saleId",sold,"reference","REL-CREDIT","quantity",1,"reason","Return to stock"),201);

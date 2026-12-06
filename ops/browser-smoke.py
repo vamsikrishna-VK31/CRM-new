@@ -182,6 +182,19 @@ def main():
         submit.click()
         expect(cash).to_have_count(0)
         assert api.request("/invoices/" + str(invoice["id"]))["status"] == "PAID"
+        last.get_by_role("link", name="Payments", exact=True).click()
+        receipt_link = last.get_by_role("button", name="Download cash receipt CASH-SMOKE-RECEIPT", exact=True)
+        with last.expect_download() as cash_pdf:
+            receipt_link.click()
+        downloaded = cash_pdf.value
+        assert re.fullmatch(r"cash-receipt-[0-9]+\.pdf", downloaded.suggested_filename)
+        assert downloaded.path().read_bytes().startswith(b"%PDF")
+        receipt_id = downloaded.suggested_filename.removeprefix("cash-receipt-").removesuffix(".pdf")
+        api.login(sales, sales_password)
+        api.request("/payments/" + receipt_id + "/receipt", expected=403)
+        api.bearer = admin
+
+
 
         first.get_by_role("button", name="Close", exact=True).click()
         first.get_by_role("link", name="Account security", exact=True).click()

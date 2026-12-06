@@ -94,6 +94,15 @@ public class SaleService {
  Payment p=new Payment();p.reference=i.reference().trim();p.saleId=id;p.amount=money(i.amount());p.method=i.method();p.recordedAt=Instant.now();p.recordedBy=actor;
  payments.saveAndFlush(p);s.paid=money(s.paid.add(p.amount));sales.saveAndFlush(s);return p;
  }
+ public record CashReceipt(long id,String reference,Instant recordedAt,BigDecimal amount,
+                           long saleId,String saleReference,long customerId){}
+ @Transactional(readOnly=true)
+ public CashReceipt cashReceipt(long id) {
+  Payment p=payments.findById(id).filter(payment->payment.method==Payment.Method.CASH)
+      .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Cash receipt not found."));
+  Sale s=sales.findById(p.saleId).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Cash receipt not found."));
+  return new CashReceipt(p.id,p.reference,p.recordedAt,p.amount,s.id,s.reference,s.customerId);
+ }
  @Transactional(readOnly=true) public Page<Sale> list(int page,int size){return sales.findAll(page(page,size));}
  @Transactional(readOnly=true) public Page<Payment> payments(Long id,int page,int size){return id==null?payments.findAll(page(page,size)):payments.findBySaleId(id,page(page,size));}
 }

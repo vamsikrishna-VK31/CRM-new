@@ -30,6 +30,14 @@ single-business deployment. Never point an unreviewed release at live credential
 6. Use CI-tested, scanned/pinned artifact images; record SBOM and approved dependency licenses. Validate
    container start, stop, upgrade, browser tests, authorization segregation, and safe limits with realistic volume.
 
+## Cash-only deployment scope
+
+Keep the optional notification, payment, and SSO labs disabled in staging and production. Validate
+normal username/password sign-in and record only cash already received. For a synthetic issued bill,
+verify that a partial receipt changes the outstanding amount, the final receipt settles the bill, and
+the cash receipt downloads only to an authorized user. Confirm that no external message, bank call,
+or SSO request is made. The receipt PDF is not an invoice or statutory tax document.
+
 ## Migration, restore and release acceptance
 
 - Fetch a consistent DB snapshot. Restore to an isolated **staging** DB, then run the exact Flyway release.

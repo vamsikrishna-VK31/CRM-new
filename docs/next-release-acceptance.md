@@ -42,12 +42,11 @@ This checklist describes the combined implementation. It is not an assertion of 
 ## Still blocked or outside this scope
 
 New customer receipts are cash-only. External bank/payment providers and email/SMS delivery are
-excluded for this deployment, not outstanding release blockers. Existing transaction history remains intact.
+excluded for this deployment, not outstanding release blockers. Existing transaction history remains intact. Normal local sign-in is in scope; organization SSO is excluded.
 
 | Capability | Required before sign-off |
 | --- | --- |
 | Indian statutory GST invoices / IRN and tax credit notes | Legal entity and approved tax/numbering rules, authorized IRP or service provider sandbox, and statutory reconciliation/approval. Internal invoice PDFs do not satisfy this. |
-| Organization login / SSO | Selected identity provider, issuer/client registration and redirect configuration, account linking and deprovisioning rules, tenant-isolation decision, and staged identity tests. |
 | Cost-layer valuation, supplier AP tax balances, and full cash-flow ledger | Approved accounting basis and opening balances, handling of layer corrections and refunds, bookkeeping treatment for withholding/tax and settlement reversals, and accountant reconciliation. |
 | Historical/forecast acceptance | Additional retained history and validation against actual demand/results by the business. |
 | Production rollout | Review architecture consolidation, real authorized staging migration and rollback, least-privilege data access, TLS/secrets/edge limits, load, assistive technology, supported mobile camera, backup recovery and monitoring. See [production runbook](production-runbook.md). |

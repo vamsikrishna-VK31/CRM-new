@@ -31,7 +31,9 @@ Record cash already received directly from an issued invoice or the Sales and Pa
 consolidated bill, pick the unpaid posted sale the cash is for. The posted sale's balance caps the
 entry; payment history and invoice status refresh after recording. New customer payment records
 accept cash only. Earlier payment methods and amounts remain visible and unchanged in history.
-This flow does not take money or send email or SMS. External email, SMS, and banking are outside the
+The Payments screen can download an internal cash receipt PDF for a recorded cash entry; it does
+not charge the customer, send messages, or replace any invoice or tax document.
+External email, SMS, and banking are outside the
 current deployment scope. The optional historic sandbox and reconciliation code are not live integrations.
 
 ## Remaining work and external boundaries

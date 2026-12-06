@@ -4,7 +4,7 @@ import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {FormsModule} from '@angular/forms';
 import {CurrencyPipe,DatePipe} from '@angular/common';
 import {MatButtonModule} from '@angular/material/button';
-import {Subscription} from 'rxjs';
+import {finalize,Subscription} from 'rxjs';
 import {AllocationLine,DeliveryAllocation,OrderDeliveryAllocationsComponent} from './order-delivery-allocations.component';
 type Sale={id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;credited?:number;postedAt:string};
 type Payment={id:number;saleId:number;reference:string;amount:number;method:string;recordedAt:string};
@@ -14,7 +14,7 @@ type Page<T>={content:T[];totalElements:number};
 <div class="table-toolbar"><div><h2>{{payments?'Payment history':'Posted sales'}}</h2><small>{{total()}} records</small></div><button mat-button (click)="load()">Refresh</button>@if((payments&&canPay)||(!payments&&canPost)){<button mat-flat-button (click)="open()">{{payments?'Record cash payment':'Post sale'}}</button>}</div>
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
 @if(loading()){<p class="empty" role="status">Loading transactions…</p>} @else {
-<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(payments){<table><thead><tr><th>Reference</th><th>Sale ID</th><th>Method</th><th>Amount</th><th>Date</th></tr></thead><tbody>@for(p of receipts();track p.id){<tr><td>{{p.reference}}</td><td>{{p.saleId}}</td><td>{{p.method}}</td><td>{{p.amount|currency:'INR'}}</td><td>{{p.recordedAt|date:'medium'}}</td></tr>}</tbody></table>} @else {<table><thead><tr><th>Reference</th><th>Customer ID</th><th>Product ID</th><th>Warehouse</th><th>Qty</th><th>Tax</th><th>Total</th><th>Paid</th><th>Credits</th><th>Outstanding</th><th>Action</th></tr></thead><tbody>@for(s of sales();track s.id){<tr><td>{{s.reference}}</td><td>{{s.customerId}}</td><td>{{s.productId}}</td><td>{{s.warehouse}}</td><td>{{s.quantity}}</td><td>{{s.tax|currency:'INR'}}</td><td>{{s.total|currency:'INR'}}</td><td>{{s.paid|currency:'INR'}}</td><td>{{(s.credited??0)|currency:'INR'}}</td><td>{{outstanding(s)|currency:'INR'}}</td><td>@if(canPay){<button mat-button [disabled]="outstanding(s)<=0" (click)="open(s.id)">Record cash payment</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>
+<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(payments){<table><thead><tr><th>Reference</th><th>Sale ID</th><th>Method</th><th>Amount</th><th>Date</th><th>Receipt</th></tr></thead><tbody>@for(p of receipts();track p.id){<tr><td>{{p.reference}}</td><td>{{p.saleId}}</td><td>{{p.method}}</td><td>{{p.amount|currency:'INR'}}</td><td>{{p.recordedAt|date:'medium':'+0530'}}</td><td>@if(p.method==='CASH'){<button mat-button type="button" [disabled]="downloadingReceipt()!==null" [attr.aria-label]="'Download cash receipt '+p.reference" (click)="downloadReceipt(p)">{{downloadingReceipt()===p.id?'Downloading…':'Download PDF'}}</button>}@else{<span class="muted">Historical payment</span>}</td></tr>}</tbody></table>} @else {<table><thead><tr><th>Reference</th><th>Customer ID</th><th>Product ID</th><th>Warehouse</th><th>Qty</th><th>Tax</th><th>Total</th><th>Paid</th><th>Credits</th><th>Outstanding</th><th>Action</th></tr></thead><tbody>@for(s of sales();track s.id){<tr><td>{{s.reference}}</td><td>{{s.customerId}}</td><td>{{s.productId}}</td><td>{{s.warehouse}}</td><td>{{s.quantity}}</td><td>{{s.tax|currency:'INR'}}</td><td>{{s.total|currency:'INR'}}</td><td>{{s.paid|currency:'INR'}}</td><td>{{(s.credited??0)|currency:'INR'}}</td><td>{{outstanding(s)|currency:'INR'}}</td><td>@if(canPay){<button mat-button [disabled]="outstanding(s)<=0" (click)="open(s.id)">Record cash payment</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>
 @if(total()===0){<div class="empty">No transactions yet.</div>}
 }
 <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()" (click)="move(1)">Next</button></div>
@@ -29,7 +29,7 @@ type Page<T>={content:T[];totalElements:number};
 `})
 export class SalesComponent implements OnChanges,OnDestroy {
  @Input({required:true}) token=''; @Input() payments=false; @Input() canPost=true; @Input() canPay=true;
- private http=inject(HttpClient);private read?:Subscription;private write?:Subscription;
+ private http=inject(HttpClient);private read?:Subscription;private write?:Subscription;private downloadRequest?:Subscription;
  sales=signal<Sale[]>([]);receipts=signal<Payment[]>([]);total=signal(0);page=signal(0);loading=signal(false);busy=signal(false);editing=signal(false);payMode=signal(false);error=signal('');
  allocationLines=signal<AllocationLine[]>([]);
  directAllocations=signal<DeliveryAllocation[]|null>(null);
@@ -43,8 +43,23 @@ export class SalesComponent implements OnChanges,OnDestroy {
  outstanding(s:Sale){return Math.max(0,Math.round((s.total-s.paid-(s.credited??0))*100)/100)}
  private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token})}
  ngOnChanges(){this.page.set(0);this.editing.set(false);this.load()}
- ngOnDestroy(){this.read?.unsubscribe();this.write?.unsubscribe()}
+ ngOnDestroy(){this.read?.unsubscribe();this.write?.unsubscribe();this.downloadRequest?.unsubscribe()}
  load(){this.read?.unsubscribe();this.loading.set(true);this.error.set('');const suffix='?page='+this.page()+'&size=25';if(this.payments){this.read=this.http.get<Page<Payment>>('/api/payments'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.receipts.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}else{this.read=this.http.get<Page<Sale>>('/api/sales'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.sales.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}}
+ readonly downloadingReceipt=signal<number|null>(null);
+ downloadReceipt(payment:Payment){
+  if(payment.method!=='CASH'||this.downloadingReceipt()!==null)return;
+  this.downloadingReceipt.set(payment.id);this.error.set('');
+  this.downloadRequest=this.http.get('/api/payments/'+payment.id+'/receipt',{headers:this.headers(),responseType:'blob'})
+    .pipe(finalize(()=>this.downloadingReceipt.set(null))).subscribe({
+      next:pdf=>{
+        const url=URL.createObjectURL(pdf), anchor=document.createElement('a');
+        anchor.href=url;anchor.download='cash-receipt-'+payment.id+'.pdf';
+        document.body.appendChild(anchor);
+        try{anchor.click()}finally{anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+      },
+      error:()=>this.error.set('Unable to download the cash receipt. Refresh and try again.')
+    });
+ }
  private failedLoad(){this.loading.set(false);this.error.set('Unable to load transactions.')}
  move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
  open(id?:number){this.payMode.set(this.payments||id!==undefined);this.saleId=id??null;this.reference='';this.customerId=null;this.productId=null;this.warehouse='';this.quantity=1;this.amount=null;this.error.set('');this.updateAllocationLines();this.editing.set(true)}
