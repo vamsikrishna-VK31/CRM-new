@@ -1,6 +1,8 @@
 package com.crmnew.reports;
 
 import com.crmnew.contacts.Contact;
+import com.crmnew.sales.Payment;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import java.math.BigDecimal;
@@ -10,6 +12,7 @@ import java.util.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -19,8 +22,15 @@ public class ReportService {
     private final EntityManager db;
 
     public record Column(String label, String type) {}
+    public record CashSummary(long receiptCount, BigDecimal cashReceived) {}
     public record Report(String name, String note, List<Column> columns, List<List<Object>> rows,
-                         int page, int size, boolean hasNext, LocalDate from, LocalDate to) {}
+                         int page, int size, boolean hasNext, LocalDate from, LocalDate to,
+                         @JsonInclude(JsonInclude.Include.NON_NULL) CashSummary cashSummary) {
+        Report(String name,String note,List<Column> columns,List<List<Object>> rows,
+               int page,int size,boolean hasNext,LocalDate from,LocalDate to) {
+            this(name,note,columns,rows,page,size,hasNext,from,to,null);
+        }
+    }
 
     private enum Definition {
         SALES("Sales","Original posted sales. Outstanding includes tax and deducts paid receipts and posted credits.",
@@ -58,6 +68,14 @@ public class ReportService {
         PAYMENTS("Payments","Recorded customer receipts. Not a bank reconciliation report.",
             "select p.reference,p.recordedAt,p.saleId,p.method,p.amount from Payment p where p.recordedAt>=:start and p.recordedAt<:end order by p.recordedAt desc,p.id desc",
             "instant","Reference|Date:instant|Sale ID:number|Method|Amount:currency"),
+        CASH_RECEIPTS("Cash receipts",
+            "Customer cash recorded as received. Totals cover the selected IST dates, not just this page. Excludes refunds, expenses, and opening cash.",
+            """
+            select p.reference,p.recordedAt,p.saleId,p.amount from Payment p
+            where p.method=:cash and p.recordedAt>=:start and p.recordedAt<:end
+            order by p.recordedAt desc,p.id desc
+            """,
+            "instant","Receipt reference|Recorded at:instant|Sale ID:number|Cash received:currency"),
         EXPENSES("Expenses","Operating expenses, grouped by their recorded expense date in the selected period.",
             "select e.reference,e.expenseDate,e.category,e.description,e.amount from Expense e where e.expenseDate>=:start and e.expenseDate<=:end order by e.expenseDate desc,e.id desc",
             "date","Reference|Expense date:date|Category|Description|Amount:currency"),
@@ -78,38 +96,54 @@ public class ReportService {
 
     ReportService(EntityManager db) { this.db=db; }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Report page(String kind, LocalDate from, LocalDate to, int page, int size) {
         if (page<0 || page>100_000 || size<1 || size>100)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid report page");
-        return query(kind,from,to,page,size);
+        return query(kind,from,to,page,size,true);
     }
 
     @Transactional(readOnly=true)
     public Report export(String kind,LocalDate from,LocalDate to) {
-        Report result=query(kind,from,to,0,EXPORT_LIMIT);
+        Report result=query(kind,from,to,0,EXPORT_LIMIT,false);
         if (result.hasNext()) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
             "Export has more than 2,000 rows. Narrow the report date range or use paged access.");
         return result;
     }
 
-    private Report query(String kind, LocalDate from, LocalDate to, int page,int size) {
+    private Report query(String kind, LocalDate from, LocalDate to, int page,int size,boolean includeSummary) {
         Definition def;
-        try { def=Definition.valueOf(kind.toUpperCase(Locale.ROOT)); }
+        try { def=Definition.valueOf(kind.toUpperCase(Locale.ROOT).replace('-','_')); }
         catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Unknown report"); }
         Query q=def==Definition.PROFIT?db.createNativeQuery(def.hql):db.createQuery(def.hql);
         if(def==Definition.CUSTOMERS) q.setParameter("contactKind",Contact.Kind.CUSTOMER);
+        CashSummary cashSummary=null;
         if (!def.dateType.isEmpty()) {
             LocalDate today=LocalDate.now(BUSINESS_ZONE);
             if(to==null) to=today;
             if(to.getYear()<1900 || to.getYear()>2100)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose an end date between 1900 and 2100");
-            if(from==null) from=to.minusDays(29);
+            if(from==null) from=def==Definition.CASH_RECEIPTS?to:to.minusDays(29);
             if(from.getYear()<1900 || from.isAfter(to) || ChronoUnit.DAYS.between(from,to)>365)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a date range of at most 366 days");
             if("instant".equals(def.dateType)) {
-                q.setParameter("start",from.atStartOfDay(BUSINESS_ZONE).toInstant());
-                q.setParameter("end",to.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant());
+                Instant start=from.atStartOfDay(BUSINESS_ZONE).toInstant();
+                Instant end=to.plusDays(1).atStartOfDay(BUSINESS_ZONE).toInstant();
+                q.setParameter("start",start);
+                q.setParameter("end",end);
+                if(def==Definition.CASH_RECEIPTS) {
+                    q.setParameter("cash",Payment.Method.CASH);
+                    if(includeSummary) {
+                        var totals=db.createQuery("""
+                            select count(p),sum(p.amount) from Payment p
+                            where p.method=:cash and p.recordedAt>=:start and p.recordedAt<:end
+                            """,Object[].class)
+                            .setParameter("cash",Payment.Method.CASH)
+                            .setParameter("start",start).setParameter("end",end).getSingleResult();
+                        cashSummary=new CashSummary((Long)totals[0],
+                            totals[1]==null?new BigDecimal("0.00"):(BigDecimal)totals[1]);
+                    }
+                }
             } else {
                 q.setParameter("start",from);q.setParameter("end",to);
             }
@@ -117,7 +151,7 @@ public class ReportService {
         @SuppressWarnings("unchecked")
         List<Object[]> data=q.setFirstResult(Math.multiplyExact(page,size)).setMaxResults(size+1).getResultList();
         List<List<Object>> rows=data.stream().limit(size).map(record->row(def,record)).toList();
-        return new Report(def.label,def.note,def.columns,rows,page,size,data.size()>size,from,to);
+        return new Report(def.label,def.note,def.columns,rows,page,size,data.size()>size,from,to,cashSummary);
     }
 
     private List<Object> row(Definition def,Object[] arr) {

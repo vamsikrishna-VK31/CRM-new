@@ -11,6 +11,7 @@ import secrets
 import struct
 import time
 from urllib.parse import urlsplit
+from datetime import datetime, timedelta, timezone
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -165,6 +166,7 @@ def main():
         expect(last.get_by_role("heading", name="Recorded cash movement", exact=True)).to_be_visible()
         last.get_by_role("link", name="Invoices", exact=True).click()
         cash = last.get_by_role("button", name="Record cash for " + invoice["number"], exact=True)
+        cash_from = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
         cash.click()
         dialog = last.get_by_role("dialog", name="Record cash for " + invoice["number"], exact=True)
         expect(dialog.get_by_label("Cash received (INR)", exact=True)).to_be_focused()
@@ -193,8 +195,16 @@ def main():
         api.login(sales, sales_password)
         api.request("/payments/" + receipt_id + "/receipt", expected=403)
         api.bearer = admin
-
-
+        last.get_by_role("link", name="Reports", exact=True).click()
+        last.get_by_role("combobox", name="Report type", exact=True).select_option("cash-receipts")
+        cash_to = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+        last.get_by_label("From (IST)", exact=True).fill(cash_from)
+        last.get_by_label("Through (IST)", exact=True).fill(cash_to)
+        last.get_by_role("button", name="Run report", exact=True).click()
+        summary = last.get_by_role("group", name="Totals for the selected period", exact=True)
+        expect(summary).to_contain_text("Cash received:")
+        expect(summary).to_contain_text("118.00")
+        expect(summary).to_contain_text("Receipts: 2")
 
         first.get_by_role("button", name="Close", exact=True).click()
         first.get_by_role("link", name="Account security", exact=True).click()

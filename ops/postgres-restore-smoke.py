@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from decimal import Decimal
+from datetime import datetime, timezone, timedelta
 
 
 def run(mode, port):
@@ -49,6 +50,11 @@ def run(mode, port):
         # The invoice report schema places the paid and outstanding amounts after credits.
         assert Decimal(str(rows[0][8])) == 40 and Decimal(str(rows[0][9])) == 60, "Restored invoice amounts differ"
         assert request("/products/lookup?code=RESTORE-1"), "Expected the restored product"
+        payment = request("/payments")["content"][0]
+        day = datetime.fromisoformat(payment["recordedAt"]).astimezone(timezone(timedelta(hours=5, minutes=30))).date()
+        cash = request(f"/reports/cash-receipts?from={day}&to={day}")["cashSummary"]
+        assert cash["receiptCount"] == 1 and Decimal(str(cash["cashReceived"])) == 40
+
         assert request("/admin/notification-sandbox")["messages"][0]["status"] == "SUPPRESSED"
         assert request("/admin/payment-sandbox")["runs"][0]["status"] == "DUPLICATE_IGNORED"
         print("Restored PostgreSQL app passed login, invoice reporting, and catalog lookup.")

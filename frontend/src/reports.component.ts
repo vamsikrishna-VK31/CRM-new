@@ -6,11 +6,12 @@ import {MatButtonModule} from '@angular/material/button';
 import {finalize, Subscription} from 'rxjs';
 
 type Format = 'csv' | 'xlsx' | 'pdf';
-type Kind = 'sales' | 'invoices' | 'inventory' | 'profit' | 'customers' | 'payments' | 'expenses' | 'employees';
+type Kind = 'sales' | 'invoices' | 'inventory' | 'profit' | 'customers' | 'payments' | 'cash-receipts' | 'expenses' | 'employees';
 type ReportColumn = { label: string; type: string };
 type ReportView = {
   name: string; note: string; columns: ReportColumn[]; rows: (string | number | boolean | null)[][];
   page: number; size: number; hasNext: boolean; from: string | null; to: string | null;
+  cashSummary?: {receiptCount:number; cashReceived:number};
 };
 
 @Component({
@@ -23,6 +24,8 @@ type ReportView = {
     .report-description { margin:.25rem 0 1rem; }
     .report-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
     .report-period { font-variant-numeric:tabular-nums; }
+    .cash-summary { display:flex; flex-wrap:wrap; gap:1rem 2rem; padding:.5rem 0 1rem; }
+    .cash-summary p { margin:0; }
     .report-numeric { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
     .report-caption { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
     @media(max-width:560px) { .report-options button { width:100%; } }
@@ -33,7 +36,7 @@ type ReportView = {
         <div><h2>Report center</h2><p class="report-description">Review business records or download the selected report.</p></div>
       </div>
       <form class="report-options" (ngSubmit)="apply()">
-        <label>Report<select name="report" [ngModel]="kind()" (ngModelChange)="choose($event)">
+        <label>Report<select name="report" aria-label="Report type" [ngModel]="kind()" (ngModelChange)="choose($event)">
           @for(item of options(); track item.kind){<option [value]="item.kind">{{item.label}}</option>}
         </select></label>
         @if(showDates()){
@@ -58,6 +61,12 @@ type ReportView = {
             }
           </div>
         </div>
+        @if(report.cashSummary; as summary) {
+          <div class="cash-summary" role="group" aria-label="Totals for the selected period">
+            <p><strong>Cash received:</strong> {{summary.cashReceived | currency:'INR':'symbol':'1.2-2'}}</p>
+            <p><strong>Receipts:</strong> {{summary.receiptCount | number}}</p>
+          </div>
+        }
         @if(exportNotice()){<p role="status">{{exportNotice()}}</p>}
         @if(report.rows.length){
           <div class="table-scroll" tabindex="0" [attr.aria-label]="report.name + ' table, scroll horizontally if needed'">
@@ -110,7 +119,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
   private readonly baseOptions: {kind: Kind; label: string}[] = [
     {kind:'sales',label:'Sales'}, {kind:'invoices',label:'Invoices'}, {kind:'inventory',label:'Inventory'},
     {kind:'profit',label:'Product profitability'}, {kind:'customers',label:'Customers'},
-    {kind:'payments',label:'Payments'}, {kind:'expenses',label:'Expenses'},
+    {kind:'payments',label:'Payments'}, {kind:'cash-receipts',label:'Cash receipts'}, {kind:'expenses',label:'Expenses'},
   ];
   options(): {kind: Kind; label: string}[] {
     return this.includeEmployees ? [...this.baseOptions,{kind:'employees',label:'Employee attendance'}] : this.baseOptions;

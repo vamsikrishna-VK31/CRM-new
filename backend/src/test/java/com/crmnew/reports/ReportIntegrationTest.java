@@ -84,6 +84,37 @@ class ReportIntegrationTest {
             .andExpect(status().isBadRequest());
     }
 
+    @Test void cashReportTotalsCoverAllPagesAndUseIstDateBoundaries() throws Exception {
+        receipt("CASH-BEFORE","99","2026-01-09T18:29:59Z",Payment.Method.CASH);
+        receipt("CASH-BEGIN","40.05","2026-01-09T18:30:00Z",Payment.Method.CASH);
+        receipt("CASH-LATER","20.20","2026-01-10T12:00:00Z",Payment.Method.CASH);
+        receipt("UPI-HISTORICAL","180","2026-01-10T13:00:00Z",Payment.Method.UPI);
+        receipt("CASH-AFTER","79","2026-01-10T18:30:00Z",Payment.Method.CASH);
+        db.flush();
+        String bearer=login();
+        String dates="?from=2026-01-10&to=2026-01-10";
+        mvc.perform(get("/api/reports/cash-receipts"+dates+"&size=1").header("Authorization",bearer))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.cashSummary.cashReceived").value(60.25))
+            .andExpect(jsonPath("$.cashSummary.receiptCount").value(2))
+            .andExpect(jsonPath("$.hasNext").value(true)).andExpect(jsonPath("$.rows[0][0]").value("CASH-LATER"));
+        mvc.perform(get("/api/reports/cash-receipts"+dates+"&size=1&page=1").header("Authorization",bearer))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.cashSummary.cashReceived").value(60.25))
+            .andExpect(jsonPath("$.rows[0][0]").value("CASH-BEGIN"));
+        mvc.perform(get("/api/reports/cash-receipts?to=2026-01-12").header("Authorization",bearer))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.from").value("2026-01-12"))
+            .andExpect(jsonPath("$.rows").isEmpty()).andExpect(jsonPath("$.cashSummary.receiptCount").value(0));
+        String csv=mvc.perform(get("/api/reports/cash-receipts/export"+dates).header("Authorization",bearer))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertTrue(csv.contains("CASH-BEGIN")&&csv.contains("CASH-LATER"));
+        assertFalse(csv.contains("UPI-HISTORICAL")||csv.contains("CASH-BEFORE")||csv.contains("CASH-AFTER"));
+    }
+
+    private void receipt(String reference,String amount,String at,Payment.Method method){
+        var p=new Payment();p.reference=reference;p.saleId=1L;p.amount=bd(amount);
+        p.recordedAt=Instant.parse(at);p.method=method;p.recordedBy="report-fixture";
+        db.persist(p);
+    }
+
     @Test void invoiceReportUsesExactIssueTimeAndOriginalAmountsWithLiveBalances() throws Exception {
         Instant saleDate=Instant.parse("2026-01-01T00:00:00Z");
         String issued="2026-01-09T18:30:00.123456Z";

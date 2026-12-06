@@ -33,6 +33,10 @@ entry; payment history and invoice status refresh after recording. New customer 
 accept cash only. Earlier payment methods and amounts remain visible and unchanged in history.
 The Payments screen can download an internal cash receipt PDF for a recorded cash entry; it does
 not charge the customer, send messages, or replace any invoice or tax document.
+Reports > Cash receipts shows the total and count of recorded customer cash for selected IST dates
+(default: today). The totals cover all pages and exclude refunds, expenses, opening cash, and
+non-cash payments. Exports contain the matching receipt rows. This is not a cash drawer closing or
+cash-flow ledger.
 External email, SMS, and banking are outside the
 current deployment scope. The optional historic sandbox and reconciliation code are not live integrations.
 
