@@ -1,6 +1,7 @@
 package com.crmnew.sales;
 import com.crmnew.catalog.*;
 import com.crmnew.contacts.*;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.math.*;
 import java.time.Instant;
@@ -14,7 +15,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 @Service
 public class SaleService {
- public record SaleInput(@NotBlank @Size(max=80) String reference,@NotNull Long customerId,@NotNull Long productId,@NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity){}
+ public record DirectAllocation(@NotNull @Positive Long identityId,@Min(1) @Max(1_000_000_000L) long quantity){}
+ public record SaleInput(@NotBlank @Size(max=80) String reference,@NotNull @Positive Long customerId,@NotNull @Positive Long productId,
+    @NotBlank @Size(max=80) String warehouse,@Min(1) @Max(1000000000) long quantity,
+    @Size(max=1000) List<@NotNull @Valid DirectAllocation> allocations){
+  public SaleInput(String reference,Long customerId,Long productId,String warehouse,long quantity){
+   this(reference,customerId,productId,warehouse,quantity,null);
+  }
+ }
+ public record DirectOptions(Product.TrackingMode mode,Page<StockTrackingService.AllocationOption> options){}
  public record PaymentInput(@NotBlank @Size(max=80) String reference,@NotNull @DecimalMin("0.01") @Digits(integer=17,fraction=2) BigDecimal amount,@NotNull Payment.Method method){}
  public record ShipmentAmounts(BigDecimal unitPrice,BigDecimal unitCost,BigDecimal discount,BigDecimal tax){}
  public record TrackedPosting(Sale sale,List<StockTrackingService.IssuedAllocation> allocations){}
@@ -22,10 +31,24 @@ public class SaleService {
  public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog,StockTrackingService tracking){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;this.tracking=tracking;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
- @Transactional public Sale post(SaleInput i,String actor){return postWithDiscount(i,BigDecimal.ZERO,null,List.of(),actor).sale();}
+ @Transactional public Sale post(SaleInput input,String actor){
+  var selections=input.allocations();
+  if(selections==null||selections.isEmpty())return postWithDiscount(input,BigDecimal.ZERO,null,List.of(),actor).sale();
+  if(selections.size()>1000||selections.stream().anyMatch(a->a==null||a.identityId()==null||a.identityId()<1||a.quantity()<1||a.quantity()>1_000_000_000L)
+       ||selections.stream().mapToLong(DirectAllocation::quantity).sum()!=input.quantity())
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Allocation quantities must exactly match the posted sale quantity.");
+  var issues=selections.stream().map(a->new StockTrackingService.IssueAllocation(a.identityId(),a.quantity())).toList();
+  var result=postWithDiscount(input,BigDecimal.ZERO,null,issues,actor);
+  tracking.recordDirectIssue(result.sale().id,result.allocations());
+  return result.sale();
+ }
+ @Transactional(readOnly=true)
+ public DirectOptions directOptions(long productId,String warehouse,int page,int size){
+  return new DirectOptions(tracking.mode(productId),tracking.availableForAllocation(productId,warehouse,page,size));
+ }
  /** Trusted order orchestration only; the public direct-sale request never accepts discounts. */
  @Transactional public Sale postQuoted(SaleInput i,BigDecimal discount,String actor){return postWithDiscount(i,discount,null,List.of(),actor).sale();}
- /** Order-only tracked posting. A generic direct sales call still cannot allocate or bypass tracked inventory. */
+ /** Order-only tracked posting. The order service records its own line and sale provenance. */
  @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
  public TrackedPosting postQuotedTracked(SaleInput i,BigDecimal discount,List<StockTrackingService.IssueAllocation> allocations,String actor){
   if(allocations==null||allocations.isEmpty()||allocations.size()>1000||allocations.stream().anyMatch(a->a==null||a.quantity()<1||a.quantity()>1_000_000_000L)
@@ -50,7 +73,7 @@ public class SaleService {
  Product p=org.hibernate.Hibernate.unproxy(products.lockById(i.productId()).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Product not found")),Product.class);
  if(!p.active)throw new ResponseStatusException(HttpStatus.CONFLICT,"Inactive product");
  if(allocations.isEmpty()&&p.trackingMode!=Product.TrackingMode.NONE)
-  throw new ResponseStatusException(HttpStatus.CONFLICT,"A tracked product must be allocated through order delivery.");
+  throw new ResponseStatusException(HttpStatus.CONFLICT,"Choose exact lot or serial units for this tracked product.");
  if(!allocations.isEmpty()&&p.trackingMode==Product.TrackingMode.NONE)
   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A non-tracked product cannot have an identity allocation.");
  BigDecimal unitPrice=shipment==null?p.unitPrice:shipment.unitPrice();

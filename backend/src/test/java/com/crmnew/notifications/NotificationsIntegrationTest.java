@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class NotificationsIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void previewsActiveAlertsAndIsolatesReadMarkers() throws Exception {
@@ -65,6 +66,30 @@ class NotificationsIntegrationTest {
             .andExpect(jsonPath("$.unreadInPreview").value(2));
         mvc.perform(put("/api/notifications/stock-999999-0-0/read").header("Authorization", admin))
             .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void consolidatedInvoiceAlertUsesAllLinkedSalePayments() throws Exception {
+        String admin=login("admin","NotificationIntegrationPassword");
+        long customer=send(admin,"/api/customers",Map.of("name","Consolidated alert customer")).get("id").asLong();
+        long product=send(admin,"/api/products",Map.of("sku","CONSOLIDATED-NOTIFY","name","Alert invoice item",
+            "unitPrice",100,"unitCost",60,"taxRate",0,"reorderLevel",0,"active",true)).get("id").asLong();
+        send(admin,"/api/inventory/movements",Map.of("productId",product,"warehouse","MAIN","direction","IN",
+            "quantity",3,"reference","NOTIFY-CONS-STOCK"));
+        long first=send(admin,"/api/sales",Map.of("reference","NOTIFY-CONS-SALE-1","customerId",customer,
+            "productId",product,"warehouse","MAIN","quantity",1)).get("id").asLong();
+        long second=send(admin,"/api/sales",Map.of("reference","NOTIFY-CONS-SALE-2","customerId",customer,
+            "productId",product,"warehouse","MAIN","quantity",1)).get("id").asLong();
+        long invoice=send(admin,"/api/invoices/consolidated",Map.of("saleIds",java.util.List.of(first,second))).get("id").asLong();
+        LocalDate yesterday=LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1);
+        jdbc.update("update crm_invoice set due_date=? where id=?",yesterday,invoice);
+        send(admin,"/api/sales/"+second+"/payments",Map.of("reference","NOTIFY-CONS-PAY-2","amount",100,"method","CASH"));
+        String matches="$.alerts[?(@.type == 'OVERDUE_INVOICE')]";
+        mvc.perform(get("/api/notifications").header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath(matches+".detail").value(org.hamcrest.Matchers.contains("₹100.00 outstanding")));
+        send(admin,"/api/sales/"+first+"/payments",Map.of("reference","NOTIFY-CONS-PAY-1","amount",100,"method","CASH"));
+        mvc.perform(get("/api/notifications").header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath(matches).isEmpty());
     }
 
     private String login(String username, String password) throws Exception {

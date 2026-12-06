@@ -50,6 +50,9 @@ export class DashboardComponent implements OnInit,OnDestroy {
    case 'inventory':return [pick('Posted orders','orders'),pick('Net stock movement','stockDelta')];
   }
  });
+ readonly customerGrowthPoints=computed(()=>this.data()?.customerGrowth.points.flatMap(p=>p.count===null?[]:[{date:p.date,count:p.count}])??[]);
+ readonly customerGrowthLabels=computed(()=>this.customerGrowthPoints().map(p=>p.date));
+ readonly customerGrowthSeries=computed(()=>[{name:'New dated customers',data:this.customerGrowthPoints().map(p=>p.count)}]);
  readonly combined=computed(()=>totals(this.data()?.trend??[]));
  readonly activeTrend=computed(()=>this.series().some(s=>s.data.some(x=>x!==0)));
  readonly funnelMax=computed(()=>Math.max(1,...(this.data()?.funnel.map(x=>x.value)??[])));

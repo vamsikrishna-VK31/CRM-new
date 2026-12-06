@@ -41,6 +41,7 @@ class TrackedSalesWorkflowTest {
     @Autowired StockTrackingService tracking;
     @Autowired StockTraceRepository traces;
     @Autowired StockMovementRepository ledger;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void lotOptionsAreScopedAndARealDeliveryIssuesTheExactLedgerAndTraceOnce() {
@@ -278,6 +279,69 @@ class TrackedSalesWorkflowTest {
         assertThat(orders.ship(id,request,"sales")).isEqualTo(success);
         assertThat(success.lines()).hasSize(2);
         assertThat(orders.shipmentHistory(id,0,10).progress()).allSatisfy(progress->assertThat(progress.shipped()).isEqualTo(1));
+    }
+
+    @Test
+    void directSaleRetainsExactReturnProvenanceAndQuarantineNeverAddsSellableStock() {
+        String warehouse=reference();
+        Product serial=product(Product.TrackingMode.SERIAL);
+        long one=receive(serial,warehouse,"DIRECT-1",1,null);
+        long two=receive(serial,warehouse,"DIRECT-2",1,null);
+        long customer=customer();
+        var choices=List.of(new SaleService.DirectAllocation(one,1),new SaleService.DirectAllocation(two,1));
+        assertThat(sales.directOptions(serial.id,warehouse,0,10).options()).hasSize(2);
+        long oldSales=saleRows.count(),oldMoves=ledger.count();
+        fails(400,()->sales.post(new SaleService.SaleInput(reference(),customer,serial.id,warehouse,2,List.of(choices.getFirst())),"sales"));
+        fails(400,()->sales.post(new SaleService.SaleInput(reference(),customer,serial.id,warehouse,2,List.of(choices.getFirst(),choices.getFirst())),"sales"));
+        assertThat(saleRows.count()).isEqualTo(oldSales);
+        assertThat(ledger.count()).isEqualTo(oldMoves);
+        Sale sale=sales.post(new SaleService.SaleInput(reference(),customer,serial.id,warehouse,2,choices),"sales");
+        var originals=returns.options(sale.id,0,10).options().getContent();
+        assertThat(originals).extracting(SalesReturnService.ReturnOption::code).containsExactly("DIRECT-1","DIRECT-2");
+        var selection=new SalesReturnService.SelectedAllocation(originals.getFirst().sourceAllocationId(),1);
+        String ref=reference();
+        var request=new SalesReturnService.PostReturn(sale.id,1,ref,"Damaged packaging",List.of(selection),
+                SalesReturnService.Disposition.QUARANTINED);
+        var result=returns.post(request,"finance");
+        assertThat(returns.post(request,"finance")).isEqualTo(result);
+        assertThat(result.productCost()).isEqualByComparingTo("0.00");
+        assertThat(result.allocations().getFirst().inboundMovementId()).isNull();
+        assertThat(result.allocations().getFirst().outboundMovementId()).isEqualTo(originals.getFirst().outboundMovementId());
+        assertThat(result.disposition()).isEqualTo(SalesReturnService.Disposition.QUARANTINED);
+        assertThat(ledger.balance(serial.id,warehouse)).isZero();
+        assertThat(returns.options(sale.id,0,10,true).options()).hasSize(1);
+        fails(409,()->tracking.postManual(one,new StockTrackingService.MoveInput(StockTrackingService.Operation.IN,
+                warehouse,null,1,reference()),"inventory"));
+        var held=tracking.quarantined(serial.id,0,10).getContent().getFirst();
+        var disposal=new StockTrackingService.DisposalInput(reference(),"Already destroyed outside system");
+        var recorded=tracking.recordDisposal(held.id(),disposal,"inventory");
+        assertThat(tracking.recordDisposal(held.id(),disposal,"inventory")).isEqualTo(recorded);
+        assertThat(tracking.quarantined(serial.id,0,10)).isEmpty();
+        assertThat(tracking.disposalHistory(serial.id,0,10)).hasSize(1);
+        assertThat(ledger.count()).isEqualTo(oldMoves+2);
+        fails(409,()->tracking.recordIdentityCount(one,new StockTrackingService.CountInput(warehouse,0L,1L,
+                 reference(),"Attempt to restock disposed serial",tracking.identityBalance(one,warehouse).reviewedTraceId()),"inventory"));
+        var secondReturn=credit(sale.id,1,reference(),List.of(new SalesReturnService.SelectedAllocation(originals.getLast().sourceAllocationId(),1)));
+        assertThat(secondReturn.allocations().getFirst().inboundMovementId()).isNotNull();
+        assertThat(ledger.balance(serial.id,warehouse)).isEqualTo(1);
+    }
+
+    @Test
+    void expiredOriginalLotMayBeQuarantinedButNeverRestocked() {
+        String warehouse=reference(),code="EXPIRES-LATER";
+        Product lot=product(Product.TrackingMode.LOT);
+        long id=receive(lot,warehouse,code,1,LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(2));
+        var ordered=ordered(customer(),warehouse,new SalesOrderService.Items(lot.id,1));
+        long sale=deliver(ordered,allocation(ordered.lines().getFirst().id(),id,1)).lines().getFirst().postedSaleId();
+        jdbc.update("update crm_stock_identity set expiry_date=? where id=?",java.sql.Date.valueOf(LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(1)),id);
+        assertThat(returns.options(sale,0,10).options()).isEmpty();
+        var expired=returns.options(sale,0,10,true).options().getContent().getFirst();
+        var selected=List.of(new SalesReturnService.SelectedAllocation(expired.sourceAllocationId(),1));
+        fails(409,()->credit(sale,1,reference(),selected));
+        var quarantined=returns.post(new SalesReturnService.PostReturn(sale,1,reference(),"Expired lot",
+                selected,SalesReturnService.Disposition.QUARANTINED),"finance");
+        assertThat(quarantined.productCost()).isEqualByComparingTo("0.00");
+        assertThat(ledger.balance(lot.id,warehouse)).isZero();
     }
 
     private int compete(SalesOrderService.OrderDetail order,long serialId,CountDownLatch ready,CountDownLatch gate) throws InterruptedException {

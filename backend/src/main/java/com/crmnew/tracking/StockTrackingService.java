@@ -15,12 +15,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional(readOnly = true)
 public class StockTrackingService {
+    public enum Custody { QUARANTINED, DISCARDED }
     enum Operation { IN, OUT, TRANSFER }
 
     record ModeInput(@NotNull Product.TrackingMode mode) {}
@@ -30,14 +32,22 @@ public class StockTrackingService {
                      @NotBlank @Size(max = 80) String reference) {}
     record CountInput(@NotBlank @Size(max = 80) String warehouse, @NotNull @PositiveOrZero Long expectedQuantity,
                       @NotNull @PositiveOrZero Long countedQuantity, @NotBlank @Size(max = 80) String reference,
-                      @NotBlank @Size(max = 500) String reason) {}
+                      @NotBlank @Size(max = 500) String reason,@PositiveOrZero Long reviewedTraceId) {
+        CountInput(String warehouse,Long expected,Long counted,String reference,String reason) {
+            this(warehouse,expected,counted,reference,reason,null);
+        }
+    }
     record ProductState(long productId, Product.TrackingMode mode) {}
     record IdentityView(long id, String code, LocalDate expiryDate, Instant registeredAt) {}
     public record TraceView(long ledgerId, String warehouse, long quantity, String reference, Instant recordedAt) {}
     public record AllocationOption(long identityId,String code,long availableQuantity,LocalDate expiryDate) {}
     public record IssueAllocation(long identityId,long quantity) {}
     public record IssuedAllocation(long identityId,String code,long quantity,long ledgerId) {}
+    record DisposalInput(@NotBlank @Size(max=80) String reference,@NotBlank @Size(max=500) String reason) {}
+    record DisposalView(long id,long custodyId,String reference,String reason,Instant recordedAt,String recordedBy) {}
+    record CustodyView(long id,long salesReturnId,long productId,Long identityId,String warehouse,long quantity,Custody disposition) {}
     record QuantityView(String warehouse, long quantity) {}
+    record IdentityQuantityView(String warehouse,long quantity,long reviewedTraceId) {}
     record CountView(long id, String warehouse, long expectedQuantity, long countedQuantity,
                      String reference, String reason, Long ledgerId, Instant recordedAt, String recordedBy) {}
 
@@ -47,11 +57,16 @@ public class StockTrackingService {
     private final StockIdentityRepository identities;
     private final StockTraceRepository trace;
     private final StockCountRepository counts;
+    private final ReturnCustodyRepository custody;
+    private final DirectSaleAllocationRepository directAllocations;
+    private final ReturnCustodyDisposalRepository disposals;
 
     StockTrackingService(ProductRepository products, StockMovementRepository ledger, CatalogService catalog,
-                         StockIdentityRepository identities, StockTraceRepository trace, StockCountRepository counts) {
+                         StockIdentityRepository identities, StockTraceRepository trace, StockCountRepository counts,
+                         ReturnCustodyRepository custody,DirectSaleAllocationRepository directAllocations,
+                         ReturnCustodyDisposalRepository disposals) {
         this.products = products; this.ledger = ledger; this.catalog = catalog;
-        this.identities = identities; this.trace = trace; this.counts = counts;
+        this.identities = identities; this.trace = trace; this.counts = counts; this.custody=custody; this.directAllocations=directAllocations; this.disposals=disposals;
     }
 
     @Transactional
@@ -95,7 +110,16 @@ public class StockTrackingService {
     }
 
     @Transactional
-    public List<TraceView> post(long identityId, MoveInput input, String actor) {
+    public List<TraceView> postManual(long identityId,MoveInput input,String actor) {
+        return moveIdentity(identityId,input,actor,true);
+    }
+
+    @Transactional
+    List<TraceView> post(long identityId, MoveInput input, String actor) {
+        return moveIdentity(identityId,input,actor,false);
+    }
+
+    private List<TraceView> moveIdentity(long identityId,MoveInput input,String actor,boolean manual) {
         StockIdentity stock = identity(identityId);
         Product p = lock(stock.productId);
         requireTracked(p);
@@ -114,8 +138,8 @@ public class StockTrackingService {
         if (destination != null) verifyWarehouse(p.id, destination);
         if (input.operation() != Operation.IN && trace.balance(identityId, source) < quantity)
             throw error(HttpStatus.CONFLICT, "Insufficient units for that lot or serial at the selected warehouse");
-        if (serial && input.operation() == Operation.IN && trace.total(identityId) != 0)
-            throw error(HttpStatus.CONFLICT, "That serial is already in stock; transfer it instead");
+        if (manual && input.operation()!=Operation.OUT) requireUnexpired(stock);
+        if (serial && input.operation() == Operation.IN) requireAvailableSerial(identityId);
         return switch (input.operation()) {
             case IN -> List.of(appendTrace(p, stock, source, quantity, reference, actor));
             case OUT -> List.of(appendTrace(p, stock, source, -quantity, reference, actor));
@@ -174,6 +198,21 @@ public class StockTrackingService {
         return List.copyOf(issued);
     }
 
+    /** Writes source links to the exact stock traces issued by the enclosing direct sale. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordDirectIssue(long saleId,List<IssuedAllocation> issued) {
+        var rows=issued.stream().map(a->{
+            var row=new DirectSaleAllocation();
+            row.saleId=saleId; row.identityId=a.identityId(); row.ledgerId=a.ledgerId();
+            row.code=a.code(); row.quantity=a.quantity();return row;
+        }).toList();
+        directAllocations.saveAllAndFlush(rows);
+    }
+
+    public Product.TrackingMode mode(long productId){
+        return product(productId).trackingMode;
+    }
+
     private static LocalDate businessDate(){return LocalDate.now(ZoneId.of("Asia/Kolkata"));}
 
     public QuantityView balance(long id, String warehouse) {
@@ -184,7 +223,79 @@ public class StockTrackingService {
 
     public Page<CountView> counts(long id, int page, int size) {
         product(id);
-        return counts.findByProductId(id, page(page, size)).map(StockTrackingService::view);
+        return counts.findByProductIdAndIdentityIdIsNull(id, page(page, size)).map(StockTrackingService::view);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public IdentityQuantityView identityBalance(long id,String warehouse) {
+        var item=identity(id);
+        String code=normalize(warehouse);
+        verifyWarehouse(item.productId,code);
+        return new IdentityQuantityView(code,trace.balance(id,code),latestTrace(id,code));
+    }
+
+    public Page<CountView> identityCounts(long id,int page,int size) {
+        identity(id);
+        return counts.findByIdentityId(id,page(page,size)).map(StockTrackingService::view);
+    }
+
+    public Page<CustodyView> quarantined(long id,int page,int size) {
+        product(id);
+        return custody.active(id,Custody.QUARANTINED,page(page,size))
+                .map(row->new CustodyView(row.id,row.salesReturnId,row.productId,row.identityId,row.warehouse,row.quantity,row.disposition));
+    }
+
+    public Page<DisposalView> disposalHistory(long id,int page,int size) {
+        product(id);
+        return disposals.history(id,page(page,size)).map(StockTrackingService::view);
+    }
+
+    @Transactional
+    public DisposalView recordDisposal(long id,DisposalInput input,String actor) {
+        var item=custody.findById(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"Quarantine record not found."));
+        lock(item.productId);
+        if(item.disposition!=Custody.QUARANTINED)
+            throw error(HttpStatus.CONFLICT,"Only quarantined goods can be marked as already disposed.");
+        String reference=normalize(input.reference());
+        if(input.reason()==null||input.reason().isBlank()||input.reason().length()>500)
+            throw error(HttpStatus.BAD_REQUEST,"Enter a disposal reason of up to 500 characters.");
+        String reason=input.reason().strip();
+        var previous=disposals.findByCustodyId(id);
+        if(previous.isPresent()) {
+            var row=previous.get();
+            if(row.reference.equals(reference)&&row.reason.equals(reason))return view(row);
+            throw error(HttpStatus.CONFLICT,"Disposal was previously recorded with different details.");
+        }
+        var row=new ReturnCustodyDisposal();
+        row.custodyId=id;row.reference=reference;row.reason=reason;
+        row.recordedAt=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);row.recordedBy=actor;
+        try { return view(disposals.saveAndFlush(row)); }
+        catch(DataIntegrityViolationException ex){throw error(HttpStatus.CONFLICT,"This reference already belongs to another disposal.");}
+    }
+
+    /** Records non-sellable custody only; never appends to the sellable ledger. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void keepOutOfSellableStock(long returnId,long productId,Long identityId,Long outboundMovementId,
+                                       String warehouse,long quantity,Custody disposition) {
+        var p=lock(productId);
+        String source=normalize(warehouse);
+        if(returnId<1||quantity<1||quantity>1_000_000_000L||disposition==null)
+            throw error(HttpStatus.BAD_REQUEST,"Provide a valid non-sellable return.");
+        if(identityId!=null) {
+            var registered=identity(identityId);
+            if(!registered.productId.equals(productId)||p.trackingMode==Product.TrackingMode.NONE)
+                throw error(HttpStatus.CONFLICT,"The original identity does not belong to the sold product.");
+            verifyWarehouse(productId,source);
+            if(p.trackingMode==Product.TrackingMode.SERIAL && (quantity!=1 || trace.total(identityId)!=0
+                    || custody.existsByIdentityId(identityId)
+                    || trace.findFirstByIdentityIdOrderByIdDesc(identityId)
+                       .filter(e->e.ledgerId.equals(outboundMovementId)&&e.quantity==-1).isEmpty()))
+                throw error(HttpStatus.CONFLICT,"This return is not the latest outbound movement for an absent serial.");
+        }
+        var row=new ReturnCustody();
+        row.salesReturnId=returnId;row.productId=productId;row.identityId=identityId;row.warehouse=source;
+        row.quantity=quantity;row.disposition=disposition;
+        custody.saveAndFlush(row);
     }
 
     /** Called only from the enclosing purchase receipt transaction after the warehouse is verified. */
@@ -226,42 +337,80 @@ public class StockTrackingService {
 
     @Transactional
     public CountView recordCount(long id, CountInput input, String actor) {
-        Product p = lock(id);
-        if (!p.active || p.trackingMode != Product.TrackingMode.NONE)
-            throw error(HttpStatus.CONFLICT, "Only active non-tracked products support bulk counts; use identified moves for tracked corrections");
-        String warehouse = normalize(input.warehouse());
-        String reference = normalize(input.reference());
-        String reason = input.reason().trim();
-        var previous = counts.findByReference(reference);
-        if (previous.isPresent()) {
-            StockCount row = previous.get();
-            if (row.productId.equals(id) && row.warehouse.equals(warehouse)
-                    && row.expectedQuantity == input.expectedQuantity() && row.countedQuantity == input.countedQuantity()
-                    && row.reason.equals(reason)) return view(row);
-            throw error(HttpStatus.CONFLICT, "That count reference belongs to another request");
+        return recordCount(id,null,input,actor);
+    }
+
+    @Transactional
+    public CountView recordIdentityCount(long identityId,CountInput input,String actor) {
+        var item=identity(identityId);
+        return recordCount(item.productId,item,input,actor);
+    }
+
+    private CountView recordCount(long id,StockIdentity item,CountInput input,String actor) {
+        Product p=lock(id);
+        if(!p.active||(item==null)!=(p.trackingMode==Product.TrackingMode.NONE))
+            throw error(HttpStatus.CONFLICT,"Choose an active product and count tracked goods by their identity.");
+        String warehouse=normalize(input.warehouse()), reference=normalize(input.reference());
+        if(input.reason()==null || input.reason().isBlank() || input.reason().length()>500
+                || input.expectedQuantity()==null || input.expectedQuantity()<0
+                || input.countedQuantity()==null || input.countedQuantity()<0)
+            throw error(HttpStatus.BAD_REQUEST,"Enter a valid count and a reason of up to 500 characters.");
+        String reason=input.reason().strip();
+        Long identityId=item==null?null:item.id;
+        var previous=counts.findByReference(reference);
+        if(previous.isPresent()) {
+            StockCount row=previous.get();
+            if(row.productId.equals(id)&&Objects.equals(row.identityId,identityId)&&row.warehouse.equals(warehouse)
+                    && row.expectedQuantity==input.expectedQuantity()&&row.countedQuantity==input.countedQuantity()
+                    && row.reason.equals(reason)&&Objects.equals(row.reviewedTraceId,input.reviewedTraceId()))return view(row);
+            throw error(HttpStatus.CONFLICT,"That count reference belongs to another request.");
         }
-        long expected = ledger.balance(id, warehouse);
-        long counted = input.countedQuantity();
-        if (expected < 0 || counted < 0 || expected != input.expectedQuantity())
-            throw error(HttpStatus.CONFLICT, "Expected stock changed; check the current balance before confirming");
-        long difference = counted - expected;
-        if (Math.abs(difference) > 1_000_000_000L)
-            throw error(HttpStatus.BAD_REQUEST, "Count correction exceeds the allowed movement size");
-        StockCount row = new StockCount();
-        row.productId = id; row.warehouse = warehouse; row.reference = reference;
-        row.expectedQuantity = expected; row.countedQuantity = counted; row.reason = reason;
-        row.recordedAt = Instant.now(); row.recordedBy = actor;
-        try {
-            counts.saveAndFlush(row);
-        } catch (DataIntegrityViolationException ex) {
-            throw error(HttpStatus.CONFLICT, "That count reference belongs to another request");
+        if(item!=null){
+            verifyWarehouse(id,warehouse);
+            if(input.reviewedTraceId()==null || input.reviewedTraceId()!=latestTrace(item.id,warehouse))
+                throw error(HttpStatus.CONFLICT,"Stock movements changed or were not reviewed. Check the identity balance again.");
+        } else if(input.reviewedTraceId()!=null) {
+            throw error(HttpStatus.BAD_REQUEST,"Movement review IDs are only used for identity counts.");
         }
-        if (difference != 0) {
-            StockMovement move = catalog.move(new CatalogService.StockInput(id, warehouse, Math.abs(difference),
-                difference > 0 ? CatalogService.Direction.IN : CatalogService.Direction.OUT, "COUNT:" + row.id), actor);
-            row.ledgerId = move.id;
+        long expected=item==null?ledger.balance(id,warehouse):trace.balance(item.id,warehouse);
+        long counted=input.countedQuantity();
+        if(expected<0||expected!=input.expectedQuantity())
+            throw error(HttpStatus.CONFLICT,"Expected stock changed; check the current balance before confirming.");
+        long difference=counted-expected;
+        if(Math.abs(difference)>1_000_000_000L)
+            throw error(HttpStatus.BAD_REQUEST,"Count correction exceeds the allowed movement size.");
+        if(item!=null) {
+            if(p.trackingMode==Product.TrackingMode.SERIAL) {
+                if(expected>1||counted>1)throw error(HttpStatus.BAD_REQUEST,"A serial count must be zero or one.");
+                if(difference>0)requireAvailableSerial(item.id);
+            }
+            if(difference>0)requireUnexpired(item);
+        }
+        StockCount row=new StockCount();
+        row.productId=id;row.warehouse=warehouse;row.reference=reference;row.identityId=identityId;
+        row.expectedQuantity=expected;row.countedQuantity=counted;row.reason=reason;row.reviewedTraceId=input.reviewedTraceId();
+        row.recordedAt=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);row.recordedBy=actor;
+        try { counts.saveAndFlush(row); }
+        catch(DataIntegrityViolationException ex){throw error(HttpStatus.CONFLICT,"That count reference belongs to another request.");}
+        if(difference!=0) {
+            if(item!=null)row.ledgerId=appendTrace(p,item,warehouse,difference,"COUNT:"+row.id,actor).ledgerId();
+            else row.ledgerId=catalog.move(new CatalogService.StockInput(id,warehouse,Math.abs(difference),
+                    difference>0?CatalogService.Direction.IN:CatalogService.Direction.OUT,"COUNT:"+row.id),actor).id;
         }
         return view(row);
+    }
+
+    private void requireUnexpired(StockIdentity item) {
+        if(item.expiryDate!=null&&item.expiryDate.isBefore(businessDate()))
+            throw error(HttpStatus.CONFLICT,"Expired lots cannot be received into or transferred between sellable locations.");
+    }
+    private void requireAvailableSerial(long id) {
+        if(trace.total(id)!=0||custody.existsByIdentityId(id))
+            throw error(HttpStatus.CONFLICT,"That serial is already in stock or held outside sellable inventory.");
+    }
+
+    private long latestTrace(long identity,String warehouse){
+        return trace.findFirstByIdentityIdAndWarehouseOrderByIdDesc(identity,warehouse).map(row->row.id).orElse(0L);
     }
 
     private TraceView appendTrace(Product p, StockIdentity identity, String warehouse, long quantity, String reference, String actor) {
@@ -304,6 +453,9 @@ public class StockTrackingService {
     }
     private static IdentityView view(StockIdentity i) { return new IdentityView(i.id, i.code, i.expiryDate, i.registeredAt); }
     private static TraceView view(StockTrace r) { return new TraceView(r.ledgerId, r.warehouse, r.quantity, r.reference, r.recordedAt); }
+    private static DisposalView view(ReturnCustodyDisposal row){
+        return new DisposalView(row.id,row.custodyId,row.reference,row.reason,row.recordedAt,row.recordedBy);
+    }
     private static CountView view(StockCount r) {
         return new CountView(r.id, r.warehouse, r.expectedQuantity, r.countedQuantity,
             r.reference, r.reason, r.ledgerId, r.recordedAt, r.recordedBy);

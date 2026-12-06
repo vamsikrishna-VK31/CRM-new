@@ -1,5 +1,7 @@
 package com.crmnew.security;
 
+import static com.crmnew.security.RoleWritePolicy.Capability.*;
+
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.nio.charset.StandardCharsets;
 import javax.crypto.spec.SecretKeySpec;
@@ -53,35 +55,42 @@ public class SecurityConfig {
         return decoder;
     }
 
-    @Bean SecurityFilterChain filter(HttpSecurity http) throws Exception {
+    @Bean SecurityFilterChain filter(HttpSecurity http,RoleWritePolicy policy) throws Exception {
         // Business API writes require a bearer header. The two cookie endpoints enforce SameSite Strict
         // and a non-simple browser header; no cross-origin CORS configuration exposes either endpoint.
         return http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                     .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/password-recovery").permitAll()
+                    .requestMatchers("/api/auth/authenticator/**", "/api/auth/write-restrictions").authenticated()
                     .requestMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                     .requestMatchers("/api/admin/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").hasAuthority(ADMIN)
                     .requestMatchers("/api/reports/employees", "/api/reports/employees/export").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers(HttpMethod.POST, "/api/sales-returns").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
                     .requestMatchers(HttpMethod.GET, "/api/sales-returns/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers(HttpMethod.GET, "/api/supplier-settlements/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
-                    .requestMatchers(HttpMethod.POST, "/api/supplier-settlements/**").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.POST, "/api/supplier-settlements/**").access(policy.gate(RECORD_SUPPLIER_SETTLEMENT))
+                    .requestMatchers(HttpMethod.POST, "/api/analytics/expense-disbursements", "/api/analytics/inventory-valuations").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.POST, "/api/payments/*/refunds").access(policy.gate(RECORD_CUSTOMER_REFUND))
+                    .requestMatchers(HttpMethod.PUT, "/api/reconciliation/*/unmatch").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
                     .requestMatchers("/api/collections/**", "/api/analytics/**", "/api/reconciliation/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers("/api/dashboard/**", "/api/reports/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
                     .requestMatchers("/api/employees/**", "/api/notifications/**").hasAnyAuthority(ADMIN, OWNER, MANAGER)
                     .requestMatchers(HttpMethod.GET, "/api/search").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
                     .requestMatchers("/api/orders/approval-policy").hasAnyAuthority(ADMIN, OWNER)
-                    .requestMatchers(HttpMethod.POST, "/api/orders/*/approve", "/api/orders/*/close-remainder").hasAnyAuthority(ADMIN, OWNER, MANAGER)
+                    .requestMatchers(HttpMethod.POST, "/api/orders/*/approve").access(policy.gate(APPROVE_QUOTES))
+                    .requestMatchers(HttpMethod.POST, "/api/orders/*/close-remainder").access(policy.gate(CLOSE_ORDER_REMAINDER))
+                    .requestMatchers(HttpMethod.POST, "/api/orders/*/shipments", "/api/orders/*/deliver").access(policy.gate(POST_DELIVERIES))
                     .requestMatchers("/api/orders/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers("/api/leads/**", "/api/customers/**", "/api/tasks/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers(HttpMethod.GET, "/api/products/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
                     .requestMatchers("/api/products/**", "/api/inventory/**", "/api/warehouses/**", "/api/purchases/**", "/api/vendors/**")
                         .hasAnyAuthority(ADMIN, OWNER, MANAGER, INVENTORY)
-                    .requestMatchers(HttpMethod.POST, "/api/sales/*/payments").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
-                    .requestMatchers(HttpMethod.POST, "/api/invoices").hasAnyAuthority(ADMIN, OWNER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.POST, "/api/sales/*/payments").access(policy.gate(RECORD_CUSTOMER_PAYMENT))
+                    .requestMatchers(HttpMethod.POST, "/api/invoices", "/api/invoices/consolidated").access(policy.gate(ISSUE_INVOICE))
                     .requestMatchers("/api/payments/**", "/api/expenses/**", "/api/budgets/**", "/api/invoices/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, ACCOUNTANT)
+                    .requestMatchers(HttpMethod.GET, "/api/sales/allocation-options/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers(HttpMethod.GET, "/api/sales/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, ACCOUNTANT)
                     .requestMatchers("/api/sales/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .anyRequest().denyAll())

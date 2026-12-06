@@ -11,6 +11,7 @@ import {AnalyticsComponent} from './analytics.component';
 import {SessionClient,SessionInfo} from './session-client';
 import {PurchasesComponent} from './purchases.component';
 import {ReportsComponent} from './reports.component';
+import {AccountSecurityComponent} from './account-security.component';
 import {AccountsComponent} from './accounts.component';
 import {TasksComponent} from './tasks.component';
 import {InvoicesComponent} from './invoices.component';
@@ -39,15 +40,16 @@ import {SalesComponent} from './sales.component';
 import {ExpensesComponent} from './expenses.component';
 type Contact={id?:number;version?:number;name:string;company?:string;email?:string;phone?:string;source?:string;priority?:string;assignee?:string;gstNumber?:string;address?:string;segment?:string;rating?:number;stage?:string;notes?:string;followUp?:string};
 type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
-@Component({selector:'crm-root',imports:[SupplierSettlementsComponent,ProductLookupComponent,ReconciliationComponent,FormsModule,MatButtonModule,A11yModule,WorkspaceIcon,CatalogComponent,SalesComponent,ExpensesComponent,DashboardComponent,PurchasesComponent,ReportsComponent,AccountsComponent,TasksComponent,InvoicesComponent,LeadBoardComponent,EmployeesComponent,WarehousesComponent,NotificationsComponent,CustomerTimelineComponent,ConvertLeadComponent,GlobalSearchComponent,OrderPipelineComponent,BudgetsComponent,ContactWorkComponent,ContactViewsComponent,CollectionsComponent,AnalyticsComponent,SalesReturnsComponent,StockTrackingComponent],template:`
+@Component({selector:'crm-root',imports:[SupplierSettlementsComponent,ProductLookupComponent,ReconciliationComponent,FormsModule,MatButtonModule,A11yModule,WorkspaceIcon,CatalogComponent,SalesComponent,ExpensesComponent,DashboardComponent,PurchasesComponent,ReportsComponent,AccountsComponent,AccountSecurityComponent,TasksComponent,InvoicesComponent,LeadBoardComponent,EmployeesComponent,WarehousesComponent,NotificationsComponent,CustomerTimelineComponent,ConvertLeadComponent,GlobalSearchComponent,OrderPipelineComponent,BudgetsComponent,ContactWorkComponent,ContactViewsComponent,CollectionsComponent,AnalyticsComponent,SalesReturnsComponent,StockTrackingComponent],template:`
 @if(!authReady()){
  <main class="session-restore" [class.dark-login]="dark()"><div class="session-restore-card" role="status" aria-live="polite">
   <span class="brandmark" aria-hidden="true">C</span><div><b>CRM-New</b><p>Restoring your workspace…</p></div>
  </div></main>
 }@else if(!token()){
-<main class="login" [class.dark-login]="dark()"><div class="login-story"><div class="brand"><span class="brandmark">C</span> CRM-New</div><div><span class="eyebrow">BUSINESS WORKSPACE</span><h1>One workspace. A better way to run your business.</h1><p>Manage relationships, sales, operations and finances in a unified platform.</p></div><small>CRM-New · Business management</small></div><div class="login-body"><form (ngSubmit)="login()"><span class="eyebrow">SECURE ACCESS</span><h1>Welcome back</h1><p>Sign in to your business account.</p><label>Username<input name="user" autocomplete="username" [(ngModel)]="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label><button mat-flat-button type="submit" [disabled]="loginBusy()||logoutPending()">{{loginBusy()?'Signing in…':'Sign in'}}</button>
+<main class="login" [class.dark-login]="dark()"><div class="login-story"><div class="brand"><span class="brandmark">C</span> CRM-New</div><div><span class="eyebrow">BUSINESS WORKSPACE</span><h1>One workspace. A better way to run your business.</h1><p>Manage relationships, sales, operations and finances in a unified platform.</p></div><small>CRM-New · Business management</small></div><div class="login-body">@if(recovering()){<form (ngSubmit)="recoverPassword()"><span class="eyebrow">ACCOUNT RECOVERY</span><h1>Reset your password</h1><p>Ask your workspace administrator for a one-time recovery code. An existing authenticator is still required to sign in.</p><label>Username<input name="recoveryUser" [(ngModel)]="username" required autocomplete="username" maxlength="80"></label><label>Recovery code<input type="password" name="recoveryCode" [(ngModel)]="recoveryCode" required autocomplete="off" maxlength="43"></label><label>New password<input type="password" name="newPassword" [(ngModel)]="newPassword" required minlength="12" maxlength="72" autocomplete="new-password"></label>@if(authError()){<p class="error" role="alert">{{authError()}}</p>}<button mat-flat-button type="submit" [disabled]="loginBusy()">Reset password</button><button mat-button type="button" [disabled]="loginBusy()" (click)="toggleRecovery(false)">Back to sign in</button></form>}@else{<form (ngSubmit)="login()"><span class="eyebrow">SECURE ACCESS</span><h1>Welcome back</h1><p>Sign in to your business account.</p><label>Username<input name="user" autocomplete="username" [(ngModel)]="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label><details><summary>Use an authenticator code</summary><label>Authenticator code<input name="authCode" [(ngModel)]="authCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label></details><button mat-flat-button type="submit" [disabled]="loginBusy()||logoutPending()">{{loginBusy()?'Signing in…':'Sign in'}}</button>
  @if(authError()){<p class="error" role="alert">{{authError()}}</p>}
- @if(logoutUnconfirmed()){<button mat-button type="button" (click)="logout()" [disabled]="logoutPending()">{{logoutPending()?'Retrying…':'Retry server sign-out'}}</button>}</form></div></main>
+ @if(recoveryNotice()){<p role="status">{{recoveryNotice()}}</p>}<button mat-button type="button" [disabled]="loginBusy()" (click)="toggleRecovery(true)">Use a password recovery code</button>
+ @if(logoutUnconfirmed()){<button mat-button type="button" (click)="logout()" [disabled]="logoutPending()">{{logoutPending()?'Retrying…':'Retry server sign-out'}}</button>}</form>}</div></main>
 } @else {
 <div class="shell" [class.dark]="dark()" (keydown.escape)="closeMobile(true)" [class.compact]="compact()" [class.mobile-open]="mobile()">
 @if(!mobile()&&!notificationsOpen()&&!timeline()&&!searchOpen()){<a class="skip-link" href="#workspace-content" (click)="skip($event)">Skip to main content</a>}
@@ -117,7 +119,7 @@ type Field={key:keyof Contact;label:string;type?:string;options?:string[]};
   <button mat-button (click)="open(record)" [attr.aria-label]="'Edit '+record.name">Edit</button><button mat-button class="contact-delete" (click)="remove(record)" [attr.aria-label]="'Delete '+record.name">Delete</button>
 </td></tr>}</tbody></table></div>}
 <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}} @if(recordQuery()){ · {{visibleRecords().length}} shown on this page }</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()" (click)="move(1)">Next</button></div></article>}
-} @else if(selected()==='Products'){<crm-product-lookup [token]="token()"/><crm-catalog [token]="token()" [editable]="canManageCatalog(role())"/>} @else if(selected()==='Inventory'){<crm-product-lookup [token]="token()" [inventory]="true" (movementFilter)="inventoryProductFilter.set($event)" (clearMovementFilter)="inventoryProductFilter.set(null)"/><crm-catalog [token]="token()" [inventory]="true" [productFilterId]="inventoryProductFilter()" (clearProductFilter)="inventoryProductFilter.set(null)"/>} @else if(selected()==='Stock Tracking'){<crm-stock-tracking [token]="token()"/>} @else if(selected()==='Sales'){<crm-sales [token]="token()" [canPost]="canPostSales(role())" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Order Pipeline'){<crm-order-pipeline [token]="token()" [canManage]="canPostSales(role())" [canApprove]="canApproveSalesOrders(role())" [canConfigureApproval]="role()==='SUPER_ADMIN'||role()==='BUSINESS_OWNER'"/>} @else if(selected()==='Payments'){<crm-sales [token]="token()" [payments]="true" [canPay]="canRecordPayments(role())"/>} @else if(selected()==='Sales Returns'){<crm-sales-returns [token]="token()" [canPost]="canPostSalesReturns(role())"/>} @else if(selected()==='Supplier Settlements'){<crm-supplier-settlements [token]="token()" [canRecord]="canRecordSupplierSettlements(role())"/>} @else if(selected()==='Bank Reconciliation'){<crm-reconciliation [token]="token()"/>} @else if(selected()==='Collections'){<crm-collections [token]="token()"/>} @else if(selected()==='Expenses'){<crm-expenses [token]="token()"/>} @else if(selected()==='Budgets'){<crm-budgets [token]="token()"/>} @else if(selected()==='Purchases'){<crm-purchases [token]="token()"/>} @else if(selected()==='Reports'){<crm-reports [token]="token()" [includeEmployees]="role()!=='ACCOUNTANT'"/>} @else if(selected()==='Administration'&&role()==='SUPER_ADMIN'){<crm-accounts [token]="token()"/>} @else if(selected()==='Tasks'){<crm-tasks [token]="token()"/>} @else if(selected()==='Invoices'){<crm-invoices [token]="token()" [canIssue]="canIssueInvoices(role())"/>} @else if(selected()==='Employees'){<crm-employees [token]="token()"/>} @else if(selected()==='Warehouses'){<crm-warehouses [token]="token()"/>} @else if(selected()==='Notifications'){<crm-notifications [token]="token()"/>} @else {<article class="panel planned-panel"><span class="empty-icon" aria-hidden="true">◇</span><div><span class="eyebrow">NOT CONNECTED</span><h2>{{selected()}} is not available yet</h2><p>This workspace has no connected workflow in this version. Existing CRM records are unaffected.</p><button mat-button (click)="goHome()">Back to workspace</button></div></article>}
+} @else if(selected()==='Products'){<crm-product-lookup [token]="token()"/><crm-catalog [token]="token()" [editable]="canManageCatalog(role())"/>} @else if(selected()==='Inventory'){<crm-product-lookup [token]="token()" [inventory]="true" (movementFilter)="inventoryProductFilter.set($event)" (clearMovementFilter)="inventoryProductFilter.set(null)"/><crm-catalog [token]="token()" [inventory]="true" [productFilterId]="inventoryProductFilter()" (clearProductFilter)="inventoryProductFilter.set(null)"/>} @else if(selected()==='Stock Tracking'){<crm-stock-tracking [token]="token()"/>} @else if(selected()==='Sales'){<crm-sales [token]="token()" [canPost]="canPostSales(role())" [canPay]="canRecordPayments(role()) && writeAllowed('RECORD_CUSTOMER_PAYMENT')"/>} @else if(selected()==='Order Pipeline'){<crm-order-pipeline [token]="token()" [canManage]="canPostSales(role())" [canApprove]="canApproveSalesOrders(role()) && writeAllowed('APPROVE_QUOTES')" [canClose]="canApproveSalesOrders(role()) && writeAllowed('CLOSE_ORDER_REMAINDER')" [canShip]="writeAllowed('POST_DELIVERIES')" [canConfigureApproval]="role()==='SUPER_ADMIN'||role()==='BUSINESS_OWNER'"/>} @else if(selected()==='Payments'){<crm-sales [token]="token()" [payments]="true" [canPay]="canRecordPayments(role()) && writeAllowed('RECORD_CUSTOMER_PAYMENT')"/>} @else if(selected()==='Sales Returns'){<crm-sales-returns [token]="token()" [canPost]="canPostSalesReturns(role())"/>} @else if(selected()==='Supplier Settlements'){<crm-supplier-settlements [token]="token()" [canRecord]="canRecordSupplierSettlements(role()) && writeAllowed('RECORD_SUPPLIER_SETTLEMENT')"/>} @else if(selected()==='Bank Reconciliation'){<crm-reconciliation [token]="token()" [canCorrect]="canIssueInvoices(role())"/>} @else if(selected()==='Collections'){<crm-collections [token]="token()"/>} @else if(selected()==='Expenses'){<crm-expenses [token]="token()"/>} @else if(selected()==='Budgets'){<crm-budgets [token]="token()"/>} @else if(selected()==='Purchases'){<crm-purchases [token]="token()"/>} @else if(selected()==='Reports'){<crm-reports [token]="token()" [includeEmployees]="role()!=='ACCOUNTANT'"/>} @else if(selected()==='Administration'&&role()==='SUPER_ADMIN'){<crm-accounts [token]="token()"/>} @else if(selected()==='Account security'){<crm-account-security [token]="token()" (accessChanged)="logout()"/>} @else if(selected()==='Tasks'){<crm-tasks [token]="token()"/>} @else if(selected()==='Invoices'){<crm-invoices [token]="token()" [canIssue]="canIssueInvoices(role()) && writeAllowed('ISSUE_INVOICE')" [canRefund]="canIssueInvoices(role()) && writeAllowed('RECORD_CUSTOMER_REFUND')"/>} @else if(selected()==='Employees'){<crm-employees [token]="token()"/>} @else if(selected()==='Warehouses'){<crm-warehouses [token]="token()"/>} @else if(selected()==='Notifications'){<crm-notifications [token]="token()"/>} @else {<article class="panel planned-panel"><span class="empty-icon" aria-hidden="true">◇</span><div><span class="eyebrow">NOT CONNECTED</span><h2>{{selected()}} is not available yet</h2><p>This workspace has no connected workflow in this version. Existing CRM records are unaffected.</p><button mat-button (click)="goHome()">Back to workspace</button></div></article>}
 </section></main>
 @if(notificationsOpen()){
  <div class="notify-shade" (click)="closeNotifications()" aria-hidden="true"></div>
@@ -157,6 +159,11 @@ class App {
  readonly authReady=signal(false);
  readonly authError=signal('');
  readonly loginBusy=signal(false);
+ readonly recovering=signal(false);
+ readonly restrictions=signal<ReadonlySet<string>>(new Set());
+ writeAllowed(capability:string){return !this.restrictions().has(capability);}
+ readonly recoveryNotice=signal('');
+ recoveryCode=''; newPassword=''; authCode='';
  readonly logoutPending=signal(false);
  readonly logoutUnconfirmed=signal(false);
  token=signal(''); role=signal(''); userLabel=signal('');
@@ -170,7 +177,7 @@ class App {
  readonly contactDetailView=signal<'timeline'|'work'>('timeline');
  readonly convertedLeads=signal<ReadonlyMap<number,number>>(new Map());
  readonly canApproveSalesOrders=canApproveSalesOrders;readonly canIssueInvoices=canIssueInvoices;readonly canManageCatalog=canManageCatalog;readonly canPostSales=canPostSales;readonly canPostSalesReturns=canPostSalesReturns;readonly canRecordSupplierSettlements=canRecordSupplierSettlements;readonly canRecordPayments=canRecordPayments; dark=signal(readPreference('theme')==='dark');compact=signal(readPreference('sidebar')==='compact');mobile=signal(false);query=signal('');selected=signal('Dashboard');error=signal('');busy=signal(false);loading=signal(false);editing=signal(false);records=signal<Contact[]>([]);total=signal(0);page=signal(0);draft:Contact={name:''};username='admin';password='';
- groups=[{name:'Overview',items:[{label:'Dashboard'},{label:'Business Intelligence'}]},{name:'Sales & relationships',items:[{label:'Leads'},{label:'Customers'},{label:'Sales'},{label:'Order Pipeline'},{label:'Tasks'}]},{name:'Operations',items:[{label:'Products'},{label:'Inventory'},{label:'Stock Tracking'},{label:'Warehouses'},{label:'Purchases'},{label:'Employees'}]},{name:'Finance',items:[{label:'Payments'},{label:'Supplier Settlements'},{label:'Bank Reconciliation'},{label:'Collections'},{label:'Invoices'},{label:'Sales Returns'},{label:'Expenses'},{label:'Budgets'},{label:'Profit Analytics'},{label:'Reports'}]},{name:'Administration',items:[{label:'Notifications'},{label:'Administration'}]}].map(g=>({...g,items:g.items.map(i=>({...i,live:['Dashboard','Business Intelligence','Profit Analytics','Leads','Customers','Sales','Order Pipeline','Products','Inventory','Stock Tracking','Payments','Supplier Settlements','Bank Reconciliation','Collections','Sales Returns','Expenses','Budgets','Purchases','Reports','Administration','Tasks','Invoices','Employees','Warehouses','Notifications'].includes(i.label)}))}));
+ groups=[{name:'Overview',items:[{label:'Dashboard'},{label:'Business Intelligence'}]},{name:'Sales & relationships',items:[{label:'Leads'},{label:'Customers'},{label:'Sales'},{label:'Order Pipeline'},{label:'Tasks'}]},{name:'Operations',items:[{label:'Products'},{label:'Inventory'},{label:'Stock Tracking'},{label:'Warehouses'},{label:'Purchases'},{label:'Employees'}]},{name:'Finance',items:[{label:'Payments'},{label:'Supplier Settlements'},{label:'Bank Reconciliation'},{label:'Collections'},{label:'Invoices'},{label:'Sales Returns'},{label:'Expenses'},{label:'Budgets'},{label:'Profit Analytics'},{label:'Reports'}]},{name:'Administration',items:[{label:'Notifications'},{label:'Account security'},{label:'Administration'}]}].map(g=>({...g,items:g.items.map(i=>({...i,live:['Dashboard','Business Intelligence','Profit Analytics','Leads','Customers','Sales','Order Pipeline','Products','Inventory','Stock Tracking','Payments','Supplier Settlements','Bank Reconciliation','Collections','Sales Returns','Expenses','Budgets','Purchases','Reports','Administration','Tasks','Invoices','Employees','Warehouses','Notifications','Account security'].includes(i.label)}))}));
  filtered=computed(()=>{const q=this.query().toLowerCase();return this.groups.map(g=>({...g,items:g.items.filter(i=>isWorkspaceVisible(this.role(),i.label)&&(g.name+' '+i.label).toLowerCase().includes(q))})).filter(g=>g.items.length)});
  readonly inventoryProductFilter=signal<number|null>(null);
  readonly recordQuery=signal('');
@@ -262,18 +269,37 @@ class App {
    const workspaceChanged=!this.token()||this.role()!==info.role||this.userLabel()!==info.username;
    if(workspaceChanged&&this.token())this.clearWorkspaceSession();
    this.token.set(info.token);this.role.set(info.role);this.userLabel.set(info.username);
+   this.http.get<string[]>('/api/auth/write-restrictions',{headers:this.headers()}).subscribe({
+     next:rows=>{if(this.token()===info.token)this.restrictions.set(new Set(rows));},
+     error:()=>{if(this.token()===info.token)this.restrictions.set(new Set());}
+   });
    this.authError.set('');this.logoutUnconfirmed.set(false);
    if(workspaceChanged)this.select(this.displayLocation());
  }
  login(){
    if(!this.authReady()||this.loginBusy()||this.logoutPending())return;
    this.authError.set('');this.loginBusy.set(true);
-   this.session.login(this.username,this.password).subscribe({
-     next:info=>{this.password='';this.loginBusy.set(false);this.applySession(info);},
+   this.recoveryNotice.set('');
+   this.session.login(this.username,this.password,this.authCode.trim()).subscribe({
+     next:info=>{this.password='';this.authCode='';this.loginBusy.set(false);this.applySession(info);},
      error:e=>{
        this.loginBusy.set(false);
-       this.authError.set(e.status===401?'The username or password is incorrect.':e.status===429?'Too many attempts. Wait before trying again.':e.status===0?'The server is unreachable. Check your connection.':'Unable to sign in. Try again.');
+       this.authError.set(e.status===401?'Check your username, password, and authenticator code if enrolled.':e.status===429?'Too many attempts. Wait before trying again.':e.status===0?'The server is unreachable. Check your connection.':'Unable to sign in. Try again.');
      }
+   });
+ }
+ toggleRecovery(open:boolean){
+   this.authError.set('');this.recoveryNotice.set('');this.password='';this.authCode='';
+   this.recoveryCode='';this.newPassword='';this.recovering.set(open);
+ }
+ recoverPassword(){
+   if(this.loginBusy()||!this.recovering())return;
+   this.loginBusy.set(true);this.authError.set('');
+   const input={username:this.username.trim(),code:this.recoveryCode.trim(),password:this.newPassword};
+   this.newPassword='';
+   this.http.post<void>('/api/auth/password-recovery',input,{headers:{'X-CRM-Session-Request':'1'}}).subscribe({
+     next:()=>{this.loginBusy.set(false);this.toggleRecovery(false);this.recoveryNotice.set('Password reset. Sign in with your new password.');},
+     error:e=>{this.loginBusy.set(false);this.authError.set(e.status===429?'Too many attempts. Wait before retrying.':'Could not reset the password. Verify your recovery code and password requirements.');}
    });
  }
  logout(){
@@ -288,7 +314,7 @@ class App {
    });
  }
  private clearWorkspaceSession(){
-   this.epoch++;this.token.set('');this.role.set('');this.userLabel.set('');
+   this.epoch++;this.token.set('');this.role.set('');this.userLabel.set('');this.restrictions.set(new Set());
    this.closeNotifications(false);this.closeTimeline(false);
    this.convertedLeads.set(new Map());this.conversionNotice.set('');this.contactFilter.set({});this.inventoryProductFilter.set(null);
    this.selected.set('Dashboard');this.records.set([]);this.total.set(0);this.page.set(0);

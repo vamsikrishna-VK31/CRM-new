@@ -10,6 +10,7 @@ import java.time.Instant;
 class QuoteApproval {
     @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
     @Column(unique=true,nullable=false,updatable=false) Long orderId;
+    @Column(updatable=false) Long initialApprovalId;
     @Column(nullable=false,updatable=false) long quoteVersion;
     @Column(nullable=false,updatable=false) int revisionNumber;
     @Column(nullable=false,updatable=false,precision=19,scale=2) BigDecimal approvedTotal;

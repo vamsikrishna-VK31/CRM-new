@@ -15,3 +15,7 @@ interface QuoteApprovalPolicies extends JpaRepository<QuoteApprovalPolicy,Long> 
 interface QuoteApprovals extends JpaRepository<QuoteApproval,Long> {
     Optional<QuoteApproval> findByOrderId(long orderId);
 }
+
+interface QuoteInitialApprovals extends JpaRepository<QuoteInitialApproval,Long> {
+    Optional<QuoteInitialApproval> findByOrderIdAndQuoteVersionAndPolicyVersion(long orderId,long quoteVersion,long policyVersion);
+}

@@ -8,7 +8,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Locale;
 
-/** Immutable snapshot of the financial totals of one posted sale. */
+/** Immutable header and total snapshot; primary sale ID preserves legacy invoice identity. */
 @Entity
 @Table(name = "crm_invoice", uniqueConstraints = {
         @UniqueConstraint(name = "uq_crm_invoice_sale", columnNames = "sale_id"),
@@ -33,6 +33,8 @@ public class Invoice {
     Instant issuedAt;
     @Column(name = "issued_by", nullable = false, length = 120, updatable = false)
     String issuedBy;
+    @org.hibernate.annotations.ColumnDefault("1")
+    @Column(nullable=false,updatable=false) int lineCount=1;
     @Column(nullable = false, precision = 19, scale = 2, updatable = false)
     BigDecimal subtotal;
     @Column(nullable = false, precision = 19, scale = 2, updatable = false)

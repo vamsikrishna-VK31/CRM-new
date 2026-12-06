@@ -105,6 +105,48 @@ class StockTrackingIntegrationTest {
         assertEquals(3,catalog.history(product,0,25).getTotalElements());
     }
 
+    @Test
+    void identityCountIsAuditedAndReconcilesBothLedgers(){
+        long product=product();
+        tracking.enable(product,new StockTrackingService.ModeInput(TrackingMode.LOT));
+        var a=tracking.register(product,new StockTrackingService.IdentityInput("COUNT-A",null),"inventory");
+        var b=tracking.register(product,new StockTrackingService.IdentityInput("COUNT-B",null),"inventory");
+        tracking.postManual(a.id(),move(StockTrackingService.Operation.IN,"BLR",null,5,"COUNT-OPEN-A"),"inventory");
+        tracking.postManual(b.id(),move(StockTrackingService.Operation.IN,"BLR",null,2,"COUNT-OPEN-B"),"inventory");
+        var original=tracking.identityBalance(a.id(),"BLR");
+        assertEquals(5,original.quantity());
+        var req=new StockTrackingService.CountInput("BLR",5L,3L,"COUNT-TRACE-1","Recount",original.reviewedTraceId());
+        var result=tracking.recordIdentityCount(a.id(),req,"inventory");
+        assertEquals(result,tracking.recordIdentityCount(a.id(),req,"inventory"));
+        assertConflict(()->tracking.recordIdentityCount(b.id(),req,"inventory"));
+        assertConflict(()->tracking.recordIdentityCount(a.id(),new StockTrackingService.CountInput("BLR",5L,2L,
+                "COUNT-TRACE-2","Stale review",original.reviewedTraceId()),"inventory"));
+        assertEquals(5,tracking.balance(product,"BLR").quantity());
+        assertEquals(3,tracking.identityBalance(a.id(),"BLR").quantity());
+        assertEquals(2,tracking.identityBalance(b.id(),"BLR").quantity());
+        assertEquals(0,tracking.counts(product,0,25).getTotalElements());
+        assertEquals(1,tracking.identityCounts(a.id(),0,25).getTotalElements());
+        assertEquals(-2,catalog.history(product,0,25).getContent().stream()
+            .filter(r->r.id.equals(result.ledgerId())).findFirst().orElseThrow().quantity);
+    }
+
+    @Test
+    void publicMovesAndPositiveCountCannotReintroduceExpiredLots(){
+        long product=product();
+        tracking.enable(product,new StockTrackingService.ModeInput(TrackingMode.LOT));
+        var expired=tracking.register(product,new StockTrackingService.IdentityInput("EXPIRED",
+                LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1)),"inventory");
+        // Internal fixture reproduces inventory that was posted before the expiry date.
+        tracking.post(expired.id(),move(StockTrackingService.Operation.IN,"BLR",null,2,"OLD-LOT"),"fixture");
+        assertConflict(()->tracking.postManual(expired.id(),move(StockTrackingService.Operation.IN,"BLR",null,1,"NEW-LOT"),"inventory"));
+        assertConflict(()->tracking.postManual(expired.id(),move(StockTrackingService.Operation.TRANSFER,"BLR","MUM",1,"TRANSFER-LOT"),"inventory"));
+        assertConflict(()->tracking.recordIdentityCount(expired.id(),new StockTrackingService.CountInput("BLR",2L,3L,
+                "COUNT-EXPIRY","Count changed",tracking.identityBalance(expired.id(),"BLR").reviewedTraceId()),"inventory"));
+        tracking.postManual(expired.id(),move(StockTrackingService.Operation.OUT,"BLR",null,1,"DISCARD-LOT"),"inventory");
+        assertEquals(1,tracking.identityBalance(expired.id(),"BLR").quantity());
+        assertEquals(0,tracking.identityBalance(expired.id(),"MUM").quantity());
+    }
+
     private boolean receiveSerial(long identity,String wh,CountDownLatch ready,CountDownLatch go) throws Exception {
         ready.countDown();
         if(!go.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("No concurrent start");

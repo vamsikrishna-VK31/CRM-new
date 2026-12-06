@@ -77,6 +77,43 @@ class ReconciliationIntegrationTest {
                 .andExpect(jsonPath("$.rows[1].status").value("UNMATCHED"));
     }
 
+    @Test void unlinksWithReviewVersionAndReasonThenAllowsAReviewedRelink() throws Exception {
+        String auth=login();
+        long original=payment("ORIGINAL-CORRECTION","44.55",Payment.Method.UPI);
+        long corrected=payment("REVISED-CORRECTION","44.55",Payment.Method.BANK_TRANSFER);
+        mvc.perform(multipart("/api/reconciliation/import").file(csv("CORRECT-1,2026-01-08,44.55\n"))
+                .header("Authorization",auth)).andExpect(status().isCreated());
+        var start=mapper.readTree(mvc.perform(get("/api/reconciliation").header("Authorization",auth))
+                .andReturn().getResponse().getContentAsByteArray()).path("rows").get(0);
+        long id=start.path("id").asLong();
+        match(auth,id,original).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
+        correction(auth,id,0,original,"Wrong match").andExpect(status().isConflict());
+        correction(auth,id,1,corrected,"Wrong match").andExpect(status().isConflict());
+        correction(auth,id,1,original,"Wrong match").andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UNMATCHED")).andExpect(jsonPath("$.version").value(2));
+        correction(auth,id,1,original,"  Wrong match ").andExpect(status().isOk())
+                .andExpect(jsonPath("$.version").value(2));
+        correction(auth,id,1,original,"Different reason").andExpect(status().isConflict());
+        match(auth,id,original).andExpect(status().isConflict());
+        mvc.perform(put("/api/reconciliation/"+id+"/match").header("Authorization",auth)
+            .contentType(MediaType.APPLICATION_JSON).content(mapper.createObjectNode().put("paymentId",corrected).put("version",2).toString()))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3)).andExpect(jsonPath("$.paymentId").value(corrected));
+        mvc.perform(get("/api/reconciliation/"+id+"/history").header("Authorization",auth))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(3))
+            .andExpect(jsonPath("$.rows[0].action").value("LINK"))
+            .andExpect(jsonPath("$.rows[1].action").value("UNLINK"))
+            .andExpect(jsonPath("$.rows[1].reason").value("Wrong match"))
+            .andExpect(jsonPath("$.rows[2].paymentId").value(original));
+        org.assertj.core.api.Assertions.assertThat(payments.findById(original).orElseThrow().amount).isEqualByComparingTo("44.55");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions correction(String auth,long id,long version,long paymentId,String reason)
+            throws Exception{
+        return mvc.perform(put("/api/reconciliation/"+id+"/unmatch").header("Authorization",auth)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(mapper.createObjectNode().put("version",version).put("paymentId",paymentId).put("reason",reason).toString()));
+    }
+
     @Test void gatesAnonymousRequests() throws Exception {
         mvc.perform(get("/api/reconciliation")).andExpect(status().isUnauthorized());
         mvc.perform(multipart("/api/reconciliation/import").file(csv("XX-1,2026-01-05,16.50\n")))

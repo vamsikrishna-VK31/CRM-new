@@ -22,22 +22,24 @@ import org.springframework.web.server.ResponseStatusException;
 public class AuthController {
     private static final String COOKIE = "crm_refresh";
     private static final long ACCESS_SECONDS = 1800;
-    record Login(@NotBlank @Size(max = 80) String username, @NotBlank @Size(max = 72) String password) {}
+    record Login(@NotBlank @Size(max = 80) String username, @NotBlank @Size(max = 72) String password, @jakarta.validation.constraints.Pattern(regexp="[0-9]{6}") String code) {}
     record AuthResult(String token, String role, String username, long expiresIn) {}
     private final AccountService accounts;
     private final PasswordEncoder passwords;
     private final JwtEncoder encoder;
     private final LoginThrottle throttle;
     private final SessionService sessions;
+    private final AccountProtectionService protection;
     private final boolean secureCookie;
 
     AuthController(AccountService accounts, PasswordEncoder passwords, JwtEncoder encoder, LoginThrottle throttle,
-                   SessionService sessions, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
+                   SessionService sessions, AccountProtectionService protection, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
         this.accounts = accounts;
         this.passwords = passwords;
         this.encoder = encoder;
         this.throttle = throttle;
         this.sessions = sessions;
+        this.protection = protection;
         this.secureCookie = secureCookie;
     }
 
@@ -51,6 +53,7 @@ public class AuthController {
         var user = accounts.lookup(AccountService.canonical(input.username())).orElse(null);
         boolean matches = passwords.matches(input.password(), user == null ? accounts.fallbackHash() : user.hash());
         if (user == null || !user.enabled() || !matches) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        protection.verifyLogin(user,input.code());
         return reply(sessions.signIn(user, priorCookie));
     }
 

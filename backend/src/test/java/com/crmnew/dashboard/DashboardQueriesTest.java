@@ -71,6 +71,33 @@ class DashboardQueriesTest {
         });
     }
 
+    @Test
+    void customerCoverageCountsOnlyRetainedDatedCustomersAcrossBusinessMidnight(){
+        var justBefore=contact(Contact.Kind.CUSTOMER,"2026-12-05T18:29:59Z");
+        contact(Contact.Kind.CUSTOMER,"2026-12-05T18:30:00Z");
+        contact(Contact.Kind.CUSTOMER,"2026-12-06T03:00:00Z");
+        contact(Contact.Kind.CUSTOMER,"2026-12-06T06:30:00Z");  // cutoff: excluded
+        contact(Contact.Kind.LEAD,"2026-12-04T12:00:00Z");     // leads: excluded
+        var legacy=contact(Contact.Kind.CUSTOMER,"2020-05-10T12:00:00Z");
+        em.flush();
+        em.createNativeQuery("update crm_contact set created_at=null where id=:id").setParameter("id",legacy.id).executeUpdate();
+
+        var q=new DashboardQueries(em);
+        var end=Instant.parse("2026-12-06T06:30:00Z");
+        var coverage=q.customerDateCoverage(end);
+        assertThat(coverage.firstKnown()).isEqualTo(justBefore.createdAt);
+        assertThat(coverage.undated()).isEqualTo(1);
+        assertThat(q.knownNewCustomers(Instant.parse("2026-12-05T18:30:00Z"),end))
+                .containsExactly(new DashboardQueries.CustomerDateCount(java.time.LocalDate.of(2026,12,6),2));
+    }
+
+    private Contact contact(Contact.Kind kind,String time){
+        var c=new Contact();
+        c.kind=kind;c.name=kind.name();c.createdAt=Instant.parse(time);
+        em.persist(c);
+        return c;
+    }
+
     private Product product(String sku) {
         var p = new Product();
         p.sku = sku;

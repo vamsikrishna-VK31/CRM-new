@@ -6,12 +6,14 @@ import { FormsModule } from '@angular/forms';
 import { A11yModule } from '@angular/cdk/a11y';
 import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
+import { CustomerRefundsComponent } from './customer-refunds.component';
 
 type InvoiceStatus = 'OPEN' | 'PART_PAID' | 'PAID' | 'CREDITED';
 type Invoice = {
   id: number; number: string; saleId: number; saleReference: string; customerId: number;
   issuedDate: string; dueDate: string; subtotal: number; tax: number; total: number;
   paid: number; credited: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
+  lines: {saleId:number; saleReference:string; productId:number; quantity:number; total:number}[];
 };
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type SaleChoice = { id: number; reference: string; total: number; paid: number };
@@ -19,13 +21,14 @@ const PAGE_SIZE = 25;
 
 @Component({
   selector: 'crm-invoices',
-  imports: [CurrencyPipe, FormsModule, A11yModule, MatButtonModule],
+  imports: [CurrencyPipe, FormsModule, A11yModule, MatButtonModule, CustomerRefundsComponent],
   templateUrl: './invoices.component.html',
   styleUrl: './invoices.component.css'
 })
 export class InvoicesComponent implements OnChanges {
   @Input({ required: true }) token = '';
   @Input() canIssue = true;
+  @Input() canRefund = false;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;
@@ -46,6 +49,8 @@ export class InvoicesComponent implements OnChanges {
   readonly downloadError = signal('');
   saleId: number | null = null;
   dueDate = '';
+  consolidate = false;
+  saleIds = '';
 
   ngOnChanges(): void {
     if (!this.token) return;
@@ -79,6 +84,8 @@ export class InvoicesComponent implements OnChanges {
   open(): void {
     if (!this.canIssue || this.saving()) return;
     this.saleId = null;
+    this.saleIds = '';
+    this.consolidate = false;
     this.dueDate = '';
     this.issueError.set('');
     this.success.set('');
@@ -99,14 +106,17 @@ export class InvoicesComponent implements OnChanges {
 
   issue(): void {
     if (!this.canIssue || this.saving()) return;
-    if (this.saleId === null || !Number.isSafeInteger(this.saleId) || this.saleId <= 0) {
-      this.issueError.set('Enter a valid posted sale ID.');
+    const ids=this.consolidate ? this.saleIds.trim().split(/[\s,]+/).map(id=>/^[0-9]+$/.test(id)?Number(id):NaN) : [this.saleId];
+    if (ids.some(id=>id===null||!Number.isSafeInteger(id)||id<=0)
+        || (this.consolidate&&(ids.length<2||ids.length>30||new Set(ids).size!==ids.length))) {
+      this.issueError.set(this.consolidate?'Enter 2–30 distinct posted sale IDs.':'Enter a valid posted sale ID.');
       return;
     }
     this.saving.set(true);
     this.issueError.set('');
-    const body = { saleId: this.saleId, ...(this.dueDate ? { dueDate: this.dueDate } : {}) };
-    this.http.post<Invoice>('/api/invoices', body, { headers: this.headers() })
+    const body = { ...(this.consolidate ? {saleIds:ids} : {saleId:ids[0]}),
+      ...(this.dueDate ? { dueDate: this.dueDate } : {}) };
+    this.http.post<Invoice>('/api/invoices'+(this.consolidate?'/consolidated':''), body, { headers: this.headers() })
       .pipe(takeUntilDestroyed(this.destroy), finalize(() => this.saving.set(false))).subscribe({
         next: invoice => {
           this.success.set(invoice.number + ' issued.');

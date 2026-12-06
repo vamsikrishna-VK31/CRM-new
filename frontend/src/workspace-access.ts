@@ -7,6 +7,7 @@ const access:Record<string,readonly string[]>={
  Dashboard:finance, Reports:finance, Invoices:finance, Payments:finance, 'Bank Reconciliation':finance, 'Supplier Settlements':finance, Collections:finance, 'Sales Returns':finance, Expenses:finance, Budgets:finance,
  Leads:relationship, Customers:relationship, Tasks:relationship, 'Order Pipeline':relationship, Sales:[...relationship,'ACCOUNTANT'],
  Products:[...stock,'ACCOUNTANT','SALES_EXECUTIVE'], Inventory:stock, Purchases:stock, Warehouses:stock, 'Stock Tracking':stock,
+ 'Account security':[...core,'SALES_EXECUTIVE','INVENTORY_MANAGER','ACCOUNTANT'],
  Administration:['SUPER_ADMIN'], 'Business Intelligence':finance, 'Profit Analytics':finance,
  Employees:core, Notifications:core,
 };

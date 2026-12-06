@@ -226,6 +226,76 @@ class SalesOrderWorkflowTest {
     }
 
     @Test
+    void escalatedQuotesRequireTwoDistinctReviewersBoundToTheQuoteAndCurrentPolicy() {
+        var f=fixture();
+        var current=service.approvalPolicy();
+        var owner=AccountRole.BUSINESS_OWNER;
+        var manager=AccountRole.MANAGER;
+        var initial=SalesOrderService.ApprovalStage.INITIAL;
+        var finalStage=SalesOrderService.ApprovalStage.FINAL;
+        expects(400,()->service.updateApprovalPolicy(new SalesOrderService.PolicyInput(current.version(),null,true,true),"owner",owner));
+        var enabled=service.updateApprovalPolicy(new SalesOrderService.PolicyInput(current.version(),new BigDecimal("650.00"),true,true),
+                "owner",owner);
+        try {
+            var quote=quote(f); long id=quote.order().id(); long version=quote.order().version();
+            long policy=enabled.version();
+            assertThat(service.approvalReview(id,"review-manager",manager).nextStage()).isEqualTo(initial);
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,policy),"owner",owner));
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,policy,finalStage),"owner",owner));
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,null,initial),"review-manager",manager));
+            var step1=new SalesOrderService.ApprovalRequest(version,policy,initial);
+            expects(403,()->service.approve(id,step1,"test",manager));
+            var pending=service.approve(id,step1,"review-manager",manager);
+            assertThat(pending.order().state()).isEqualTo(State.QUOTATION);
+            assertThat(pending.order().version()).isEqualTo(version);
+            expects(409,()->service.transition(id,Action.ORDER,"review-manager"));
+            expects(409,()->service.approve(id,step1,"other",owner));
+            var stage2=service.approvalReview(id,"owner",owner);
+            assertThat(stage2.nextStage()).isEqualTo(finalStage);
+            assertThat(stage2.initialReview().reviewedBy()).isEqualTo("review-manager");
+            assertThat(stage2.initialReview().reviewedTotal()).isEqualByComparingTo("650.00");
+            expects(403,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,policy,finalStage),"REVIEW-MANAGER",owner));
+            expects(403,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,policy,finalStage),"other-manager",manager));
+
+            var lineItems=quote.lines().stream().map(l->new SalesOrderService.Items(l.productId(),l.quantity(),l.discount())).toList();
+            var revised=service.revise(id,new SalesOrderService.ReviseRequest(version,f.customer.id,f.warehouse,lineItems),"editor");
+            long revisionVersion=revised.order().version();
+            assertThat(service.approvalReview(id,"owner",owner).nextStage()).isEqualTo(initial);
+            assertThat(service.approvalReview(id,"owner",owner).initialReview()).isNull();
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(version,policy,finalStage),"owner",owner));
+            service.approve(id,new SalesOrderService.ApprovalRequest(revisionVersion,policy,initial),"staff",manager);
+
+            var changed=service.updateApprovalPolicy(new SalesOrderService.PolicyInput(policy,new BigDecimal("600.00"),false),
+                    "owner",owner);
+            assertThat(changed.multiStage()).isTrue(); // Older clients cannot silently disable staged approval.
+            assertThat(service.approvalReview(id,"owner",owner).nextStage()).isEqualTo(initial);
+            expects(409,()->service.approve(id,new SalesOrderService.ApprovalRequest(revisionVersion,policy,finalStage),"owner",owner));
+            service.approve(id,new SalesOrderService.ApprovalRequest(revisionVersion,changed.version(),initial),"staff",manager);
+            var approved=service.approve(id,new SalesOrderService.ApprovalRequest(revisionVersion,changed.version(),finalStage),"owner",owner);
+            assertThat(approved.order().state()).isEqualTo(State.APPROVED);
+            var evidence=service.approvalReview(id,"owner",owner).evidence();
+            assertThat(evidence.approvedBy()).isEqualTo("owner");
+            assertThat(evidence.initialReview().reviewedBy()).isEqualTo("staff");
+            assertThat(evidence.initialReview().quoteVersion()).isEqualTo(revisionVersion);
+            assertThat(evidence.initialReview().policyVersion()).isEqualTo(changed.version());
+            assertThat(evidence.initialReview().revisionNumber()).isEqualTo(2);
+            assertThat(evidence.policyVersion()).isEqualTo(changed.version());
+
+            var below=service.quote(new SalesOrderService.QuoteRequest(f.customer.id,f.warehouse,
+                    List.of(new SalesOrderService.Items(f.first.id,1))),"creator");
+            long belowId=below.order().id();
+            assertThat(service.approvalReview(belowId,"staff",manager).nextStage()).isEqualTo(SalesOrderService.ApprovalStage.SINGLE);
+            assertThat(service.approve(belowId,new SalesOrderService.ApprovalRequest(below.order().version()),"staff",manager)
+                    .order().state()).isEqualTo(State.APPROVED);
+            service.updateApprovalPolicy(new SalesOrderService.PolicyInput(changed.version(),null,false,false),"owner",owner);
+            assertThat(service.approvalReview(id,"owner",owner).evidence()).isEqualTo(evidence);
+        } finally {
+            var latest=service.approvalPolicy();
+            service.updateApprovalPolicy(new SalesOrderService.PolicyInput(latest.version(),null,false,false),"owner",owner);
+        }
+    }
+
+    @Test
     void closesOnlyUnshippedUnitsAndPreservesPostedShipmentAndInvoice(){
         var f=fixture();
         var p=products.findById(f.first.id).orElseThrow();

@@ -17,6 +17,12 @@ class StaffAssignmentController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(assignments.list(employeeId,page,size));
     }
 
+    @GetMapping("/history")
+    ResponseEntity<StaffAssignmentService.HistoryPage> history(@PathVariable long employeeId,
+        @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(assignments.history(employeeId,page,size));
+    }
+
     @PostMapping
     ResponseEntity<StaffAssignmentService.Row> assign(@PathVariable long employeeId,
         @Valid @RequestBody StaffAssignmentService.Request body,Principal actor){

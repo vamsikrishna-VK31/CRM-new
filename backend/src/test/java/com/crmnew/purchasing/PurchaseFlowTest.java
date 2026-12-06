@@ -4,6 +4,8 @@ import com.crmnew.catalog.CatalogService;
 import com.crmnew.catalog.ProductRepository;
 import com.crmnew.catalog.StockMovementRepository;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -35,6 +37,7 @@ class PurchaseFlowTest {
     @Autowired PurchaseReturnService returns;
     @Autowired PurchaseReceiptService receipts;
     @Autowired SupplierSettlementService settlements;
+    @Autowired SupplierDocumentsService documents;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired CatalogService catalog;
     @Autowired StockMovementRepository movements;
@@ -338,6 +341,145 @@ class PurchaseFlowTest {
         mvc.perform(post(path).contentType("application/json").content(request).header("Authorization", manager))
             .andExpect(status().isForbidden());
         mvc.perform(get(path).header("Authorization", inventory)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void supplierInvoiceRecordsDocumentTaxAndWithholdingWithoutEditingGoodsOrCash() {
+        long product=addProduct();
+        long vendor=vendor();
+        long order=received(vendor,product,5);
+        String ref="INV-"+shortKey();
+        var date=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        var draft=new SupplierDocumentsService.InvoiceInput(ref,date,new BigDecimal("40"),new BigDecimal("7.20"),new BigDecimal("2.20"));
+        var original=settlements.get(order,0,25);
+        var saved=documents.invoice(order,draft,"accountant");
+        assertEquals(new BigDecimal("47.20"),saved.invoiceTotal());
+        assertEquals(new BigDecimal("45.00"),saved.statedNetAfterWithholding());
+        assertEquals(saved,documents.invoice(order,draft,"retry"));
+        assertEquals(original,settlements.get(order,0,25));
+        assertEquals(List.of(saved),documents.invoices(order,0,25).getContent());
+        long other=received(vendor,product,8);
+        assertConflict(()->documents.invoice(other,draft,"accountant"));
+        assertConflict(()->documents.invoice(order,new SupplierDocumentsService.InvoiceInput("OVER-"+shortKey(),date,
+            new BigDecimal("10.01"),BigDecimal.ZERO,BigDecimal.ZERO),"accountant"));
+        assertEquals(HttpStatus.BAD_REQUEST,assertThrows(ResponseStatusException.class,()->documents.invoice(order,
+            new SupplierDocumentsService.InvoiceInput("FUTURE-"+shortKey(),date.plusDays(1),BigDecimal.ONE,BigDecimal.ZERO,BigDecimal.ZERO),
+            "accountant")).getStatusCode());
+    }
+
+    @Test
+    void sameSupplierBatchUsesOneExternalPaymentAndDebitsMatchAtMostOnce() {
+        long product=addProduct();
+        long vendor=vendor();
+        long first=received(vendor,product,4);
+        long second=received(vendor,product,3);
+        long foreign=received(vendor(),product,3);
+        String ref="BATCH-"+shortKey();
+        var a=new SupplierSettlementService.BatchAllocation(first,new BigDecimal("35"));
+        var b=new SupplierSettlementService.BatchAllocation(second,new BigDecimal("25"));
+        var outside=new SupplierSettlementService.BatchAllocation(foreign,new BigDecimal("25"));
+        var batch=new SupplierSettlementService.BatchInput(ref,new BigDecimal("60"),List.of(a,b));
+        assertConflict(()->settlements.recordBatch(new SupplierSettlementService.BatchInput(ref,new BigDecimal("60"),List.of(a,outside)),"accountant"));
+        var tooBig=new SupplierSettlementService.BatchAllocation(second,new BigDecimal("31"));
+        assertConflict(()->settlements.recordBatch(new SupplierSettlementService.BatchInput(ref,new BigDecimal("66"),List.of(a,tooBig)),"accountant"));
+        assertEquals(BigDecimal.ZERO.setScale(2),settlements.get(first,0,25).paidAmount());
+        var captured=settlements.recordBatch(batch,"accountant");
+        assertEquals(captured,settlements.recordBatch(new SupplierSettlementService.BatchInput(ref.toUpperCase(),new BigDecimal("60.00"),List.of(b,a)),"retry"));
+        assertEquals(captured,settlements.batch(ref));
+        var replacedA=new SupplierSettlementService.BatchAllocation(first,new BigDecimal("34"));
+        var replacedB=new SupplierSettlementService.BatchAllocation(second,new BigDecimal("26"));
+        assertConflict(()->settlements.recordBatch(new SupplierSettlementService.BatchInput(ref,new BigDecimal("60"),List.of(replacedA,replacedB)),"accountant"));
+        assertConflict(()->settlements.record(first,new SupplierSettlementService.Input(ref,SupplierSettlementService.Type.PAYMENT,BigDecimal.ONE),"accountant"));
+        var retained=settlements.get(first,0,25);
+        var split=retained.entries().getFirst();
+        assertTrue(split.partOfBatch());
+        assertEquals(ref.toUpperCase(java.util.Locale.ROOT),split.reference());
+        assertEquals(new BigDecimal("5.00"),retained.outstandingAmount());
+        assertEquals(new BigDecimal("25.00"),settlements.get(second,0,25).paidAmount());
+
+        var date=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        var debit=new SupplierDocumentsService.DebitInput(ref,"OPERATING","DEBIT-"+shortKey(),date,new BigDecimal("60"));
+        assertConflict(()->documents.match(new SupplierDocumentsService.DebitInput(ref,debit.accountAlias(),debit.bankReference(),date,
+            new BigDecimal("55")),"accountant"));
+        var linked=documents.match(debit,"accountant");
+        assertEquals(linked,documents.match(debit,"retry"));
+        assertConflict(()->documents.match(new SupplierDocumentsService.DebitInput(ref,"SECONDARY",debit.bankReference(),date,
+            new BigDecimal("60")),"accountant"));
+        String otherRef="SINGLE-"+shortKey();
+        settlements.record(second,new SupplierSettlementService.Input(otherRef,SupplierSettlementService.Type.PAYMENT,new BigDecimal("5")),
+            "accountant");
+        assertConflict(()->documents.match(new SupplierDocumentsService.DebitInput(otherRef,debit.accountAlias(),debit.bankReference(),date,
+            new BigDecimal("5")),"accountant"));
+        assertEquals(retained,settlements.get(first,0,25));
+        assertTrue(documents.debitMatches(0,100).getContent().contains(linked));
+    }
+
+    @Test
+    void oneExternalReferenceCannotRaceIntoDisjointSingleAndBatchPayments() throws Exception {
+        long vendor=vendor(), product=addProduct();
+        long first=received(vendor,product,4), second=received(vendor,product,4);
+        long third=received(vendor,product,4);
+        String reference="RACE-"+shortKey();
+        var amount=new BigDecimal("20.00");
+        var single=new SupplierSettlementService.Input(reference,SupplierSettlementService.Type.PAYMENT,amount);
+        var batch=new SupplierSettlementService.BatchInput(reference,amount,List.of(
+            new SupplierSettlementService.BatchAllocation(first,BigDecimal.TEN),
+            new SupplierSettlementService.BatchAllocation(second,BigDecimal.TEN)));
+        var start=new CountDownLatch(1);
+        try (var pool=Executors.newFixedThreadPool(2)) {
+            var a=pool.submit(()->{
+                if(!start.await(5,TimeUnit.SECONDS))throw new IllegalStateException("Payment start not signalled");
+                try { settlements.record(third,single,"single");return HttpStatus.OK; }
+                catch(ResponseStatusException e){return HttpStatus.valueOf(e.getStatusCode().value());}
+            });
+            var b=pool.submit(()->{
+                if(!start.await(5,TimeUnit.SECONDS))throw new IllegalStateException("Payment start not signalled");
+                try { settlements.recordBatch(batch,"batch");return HttpStatus.OK; }
+                catch(ResponseStatusException e){return HttpStatus.valueOf(e.getStatusCode().value());}
+            });
+            start.countDown();
+            assertEquals(java.util.Set.of(HttpStatus.OK,HttpStatus.CONFLICT),
+                java.util.Set.of(a.get(15,TimeUnit.SECONDS),b.get(15,TimeUnit.SECONDS)));
+        }
+        assertEquals(amount,settlements.get(first,0,25).paidAmount().add(settlements.get(second,0,25).paidAmount())
+             .add(settlements.get(third,0,25).paidAmount()));
+    }
+
+    @Test
+    void supplierFinancialWritesRequireExistingFinanceRole() throws Exception {
+        long vendor=vendor(), product=addProduct();
+        long first=received(vendor,product,4), second=received(vendor,product,4);
+        String base="/api/supplier-settlements";
+        String admin=bearer("admin","integration-password");
+        String accountant=registerRole(admin,"ACCOUNTANT"), manager=registerRole(admin,"MANAGER");
+        String ref="HTTP-BATCH-"+shortKey();
+        String batch=mapper.writeValueAsString(new SupplierSettlementService.BatchInput(ref,new BigDecimal("16"),List.of(
+            new SupplierSettlementService.BatchAllocation(first,new BigDecimal("9")),
+            new SupplierSettlementService.BatchAllocation(second,new BigDecimal("7")))));
+        mvc.perform(post(base+"/batches").contentType("application/json").content(batch).header("Authorization",manager))
+            .andExpect(status().isForbidden());
+        mvc.perform(post(base+"/batches").contentType("application/json").content(batch).header("Authorization",accountant))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.allocations.length()").value(2));
+        mvc.perform(get(base+"/batches").param("reference",ref).header("Authorization",manager))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.amount").value("16.00"));
+        mvc.perform(get(base+"/debit-matches").header("Authorization",manager)).andExpect(status().isOk());
+        var date=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        String invoice=mapper.writeValueAsString(new SupplierDocumentsService.InvoiceInput("HTTP-INVOICE-"+shortKey(),date,
+            BigDecimal.TEN,BigDecimal.ONE,BigDecimal.ZERO));
+        mvc.perform(post(base+"/"+first+"/supplier-invoices").contentType("application/json").content(invoice).header("Authorization",manager))
+            .andExpect(status().isForbidden());
+        mvc.perform(post(base+"/"+first+"/supplier-invoices").contentType("application/json").content(invoice).header("Authorization",accountant))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.invoiceTotal").value("11.00"));
+    }
+
+    private long vendor() {
+        return purchases.createVendor(new PurchaseService.VendorInput("VN-"+shortKey(),"Batch invoice supplier",null,null)).id();
+    }
+
+    private long received(long vendor,long product,int quantity) {
+        var order = purchases.draft(new PurchaseService.OrderInput("PO-"+shortKey(),vendor,"BLR-"+shortKey(),
+            List.of(line(product,quantity))),"admin");
+        long id=order.order().id(); purchases.order(id); purchases.receive(id,"admin"); return id;
     }
 
     private String registerRole(String admin, String role) throws Exception {

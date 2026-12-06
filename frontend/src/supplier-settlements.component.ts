@@ -5,21 +5,23 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { Subscription, finalize } from 'rxjs';
+import { SupplierInvoicesComponent } from './supplier-invoices.component';
+import { SupplierCashWorkspaceComponent } from './supplier-cash-workspace.component';
 
 type Kind = 'PAYMENT' | 'REFUND';
 type Request = {type: Kind; reference: string; amount: number};
-type Entry = Request & {id: number; recordedAt: string; actor: string};
+type Entry = Request & {id: number; recordedAt: string; actor: string; partOfBatch: boolean};
 type Snapshot = {
   orderId: number; receivedCost: number; returnedCost: number; netGoodsCost: number;
   paidAmount: number; refundedAmount: number; outstandingAmount: number;
   supplierCredit: number; entries: Entry[]; entryPage: number; entrySize: number; totalEntries: number;
 };
-type Order = {orderId: number; reference: string; vendor: string; status: string};
+type Order = {orderId: number; reference: string; vendor: string; status: string; vendorId: number};
 type Page = {content: Order[]; last: boolean};
 
 @Component({
   selector: 'crm-supplier-settlements',
-  imports: [CurrencyPipe, DatePipe, FormsModule, MatButtonModule],
+  imports: [CurrencyPipe, DatePipe, FormsModule, MatButtonModule, SupplierInvoicesComponent, SupplierCashWorkspaceComponent],
   templateUrl: './supplier-settlements.component.html',
   styles: [`
     .balance-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem;margin:1rem}
@@ -80,6 +82,7 @@ export class SupplierSettlementsComponent implements OnChanges {
     this.page.update(page=>page+delta);
     this.loadOrders();
   }
+  refreshOpenOrder():void { const id=this.selectedId(); if(id!==null)this.open(id); }
   findOrder(): void {
     const raw = this.orderId.trim();
     const id = Number(raw);

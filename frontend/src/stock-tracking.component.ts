@@ -1,4 +1,4 @@
-import { DatePipe, DecimalPipe } from '@angular/common';
+import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Component, DestroyRef, Input, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -11,12 +11,14 @@ type Product = {id:number;sku:string;name:string;active:boolean;trackingMode:Mod
 type Identity = {id:number;code:string;expiryDate:string|null};
 type Trace = {ledgerId:number;warehouse:string;quantity:number;reference:string;recordedAt:string};
 type Count = {id:number;warehouse:string;expectedQuantity:number;countedQuantity:number;reference:string;reason:string;recordedAt:string;recordedBy:string};
+type Disposal = {id:number;custodyId:number;reference:string;reason:string;recordedAt:string;recordedBy:string};
+type Custody = {id:number;salesReturnId:number;identityId:number|null;warehouse:string;quantity:number};
 type Page<T> = {content:T[];totalPages:number};
 type Operation = 'IN' | 'OUT' | 'TRANSFER';
 
 @Component({
   selector: 'crm-stock-tracking',
-  imports: [FormsModule, MatButtonModule, DatePipe, DecimalPipe],
+  imports: [FormsModule, MatButtonModule, DatePipe, DecimalPipe, NgTemplateOutlet],
   templateUrl: './stock-tracking.component.html',
   styleUrl: './stock-tracking.component.css'
 })
@@ -32,7 +34,17 @@ export class StockTrackingComponent implements OnInit {
   identity = signal<Identity | null>(null);
   traces = signal<Trace[]>([]);
   counts = signal<Count[]>([]);
-  expected = signal<{warehouse:string;quantity:number}|null>(null);
+  quarantine = signal<Custody[]>([]);
+  disposing=signal<Custody|null>(null);
+  disposals=signal<Disposal[]>([]);
+  disposalPage=signal(0);
+  disposalPages=signal(0);
+  disposalReference='';
+  disposalReason='';
+  disposalConfirmed=false;
+  quarantinePage = signal(0);
+  quarantinePages = signal(0);
+  expected = signal<{warehouse:string;quantity:number;identityId:number|null;reviewedTraceId?:number}|null>(null);
   notice = signal('');
   error = signal('');
   busy = signal(false);
@@ -75,7 +87,12 @@ export class StockTrackingComponent implements OnInit {
     this.selected.set(product); this.identities.set([]); this.identity.set(null); this.traces.set([]); this.counts.set([]);
     this.expected.set(null); this.notice.set(''); this.error.set('');
     this.code = ''; this.expiryDate = ''; this.reference = ''; this.counted = null; this.countReference = ''; this.reason = '';
-    if (product) product.trackingMode === 'NONE' ? this.getCounts(0) : this.getIdentities(0);
+    this.quarantine.set([]); this.quarantinePage.set(0); this.quarantinePages.set(0);
+    this.disposing.set(null); this.disposals.set([]); this.disposalPage.set(0); this.disposalPages.set(0);
+    if (product) {
+      if(product.trackingMode === 'NONE') this.getCounts(0); else this.getIdentities(0);
+      this.getQuarantine(0); this.getDisposals(0);
+    }
   }
 
   enable(product: Product): void {
@@ -113,7 +130,8 @@ export class StockTrackingComponent implements OnInit {
   selectIdentity(identity: Identity): void {
     this.identity.set(identity); this.traces.set([]); this.reference=''; this.quantity=1;
     this.operation='IN'; this.toWarehouse='';
-    this.getTrace(0);
+    this.expected.set(null); this.counted=null; this.counts.set([]); this.countReference=''; this.reason='';
+    this.getTrace(0); this.getCounts(0);
   }
 
   getTrace(page: number): void {
@@ -135,41 +153,87 @@ export class StockTrackingComponent implements OnInit {
     }, () => {
       if (this.identity()?.id !== identity.id) return;
       this.notice.set('Tracked stock movement recorded.');
-      this.reference=''; this.getTrace(0);
+      this.reference=''; this.expected.set(null); this.getTrace(0);
     });
   }
 
   getBalance(product: Product): void {
     if (!this.warehouse.trim()) return;
+    const identity = this.identity()?.id ?? null;
+    const base = this.countPath(product.id,identity);
     this.expected.set(null); this.counted=null;
-    this.http.get<{warehouse:string;quantity:number}>(this.path(product.id, '/balance'), {
+    this.http.get<{warehouse:string;quantity:number;reviewedTraceId?:number}>(base+'/balance', {
       headers:this.headers(),params:new HttpParams().set('warehouse',this.warehouse)
     }).pipe(takeUntilDestroyed(this.destroy)).subscribe({
-      next:row => {if (this.selected()?.id === product.id && this.warehouse.trim().toUpperCase() === row.warehouse) this.expected.set(row);},
+      next:row => {
+        if(this.selected()?.id===product.id && (this.identity()?.id ?? null)===identity
+            && this.warehouse.trim().toUpperCase()===row.warehouse)
+          this.expected.set({...row,identityId:identity});
+      },
       error:error => this.showError(error,'Could not check the current warehouse balance.')
     });
   }
 
   getCounts(page: number): void {
     const id = this.selected()?.id;
+    const identity = this.identity()?.id ?? null;
     if (!id) return;
-    this.http.get<Page<Count>>(this.path(id, '/counts'),this.options(page)).pipe(takeUntilDestroyed(this.destroy))
+    this.http.get<Page<Count>>(this.countPath(id,identity)+'/counts',this.options(page)).pipe(takeUntilDestroyed(this.destroy))
       .subscribe({next:data => {
-        if (this.selected()?.id !== id) return;
+        if (this.selected()?.id !== id || (this.identity()?.id ?? null)!==identity) return;
         this.counts.set(data.content); this.countPage.set(page); this.countPages.set(data.totalPages);
       },error:error => this.showError(error,'Could not load stock count history.')});
   }
 
   saveCount(product: Product): void {
     const before=this.expected();
-    if (!before || this.counted==null || !Number.isSafeInteger(this.counted) || this.counted<0 || !this.countReference.trim() || !this.reason.trim()) return;
-    this.write<Count>('post',this.path(product.id,'/counts'),{
-      warehouse:before.warehouse,expectedQuantity:before.quantity,countedQuantity:this.counted,reference:this.countReference,reason:this.reason
+    if (!before || before.identityId!==(this.identity()?.id ?? null) || this.counted==null ||
+        !Number.isSafeInteger(this.counted) || this.counted<0 ||
+        (product.trackingMode==='SERIAL'&&this.counted>1) || !this.countReference.trim() || !this.reason.trim()) return;
+    this.write<Count>('post',this.countPath(product.id,before.identityId)+'/counts',{
+      warehouse:before.warehouse,expectedQuantity:before.quantity,countedQuantity:this.counted,reference:this.countReference,reason:this.reason,reviewedTraceId:before.reviewedTraceId
     },data => {
-      if (this.selected()?.id !== product.id) return;
+      if (this.selected()?.id !== product.id || (this.identity()?.id ?? null)!==before.identityId) return;
       this.notice.set('Count recorded for '+data.warehouse+'. On hand: '+data.countedQuantity+'.');
       this.expected.set(null); this.counted=null; this.countReference=''; this.reason=''; this.getCounts(0);
+      if (before.identityId!==null) this.getTrace(0);
     });
+  }
+
+  getQuarantine(page:number): void {
+    const product=this.selected()?.id;
+    if(!product)return;
+    this.http.get<Page<Custody>>(this.path(product,'/quarantine'),this.options(page)).pipe(takeUntilDestroyed(this.destroy))
+      .subscribe({next:data=>{
+        if(this.selected()?.id!==product)return;
+        this.quarantine.set(data.content);this.quarantinePage.set(page);this.quarantinePages.set(data.totalPages);
+      },error:e=>this.showError(e,'Could not load quarantine records.')});
+  }
+  getDisposals(page:number):void {
+    const product=this.selected()?.id;
+    if(!product)return;
+    this.http.get<Page<Disposal>>(this.path(product,'/quarantine/disposals'),this.options(page)).pipe(takeUntilDestroyed(this.destroy))
+      .subscribe({next:data=>{
+        if(this.selected()?.id!==product)return;
+        this.disposals.set(data.content);this.disposalPage.set(page);this.disposalPages.set(data.totalPages);
+      },error:e=>this.showError(e,'Could not load disposal history.')});
+  }
+  prepareDisposal(row:Custody):void {
+    this.disposalReference='';this.disposalReason='';this.disposalConfirmed=false;
+    this.disposing.set(row);
+  }
+  recordDisposal():void {
+    const row=this.disposing();
+    if(!row||!this.disposalConfirmed||!this.disposalReference.trim()||!this.disposalReason.trim())return;
+    this.write<Disposal>('post',this.base+'/quarantine/'+row.id+'/disposal',{
+      reference:this.disposalReference,reason:this.disposalReason
+    },data=>{
+      this.notice.set('Disposal '+data.reference+' recorded. Sellable stock was not changed.');
+      this.disposing.set(null);this.getQuarantine(0);this.getDisposals(0);
+    });
+  }
+  private countPath(product:number,identity:number|null):string {
+    return identity===null ? this.path(product,'') : this.base+'/identities/'+identity;
   }
 
   private path(id:number,leaf:string):string { return this.base+'/products/'+id+leaf; }

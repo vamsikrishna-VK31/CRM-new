@@ -75,6 +75,26 @@ public class DashboardQueries {
                         ((Number) r[4]).longValue(), ((Number) r[5]).longValue(), (Boolean) r[6])).toList();
     }
 
+    record CustomerDateCoverage(Instant firstKnown, long undated) {}
+    record CustomerDateCount(LocalDate date, long count) {}
+    CustomerDateCoverage customerDateCoverage(Instant end) {
+        var row=entityManager.createQuery("""
+                select min(c.createdAt),sum(case when c.createdAt is null then 1 else 0 end)
+                from Contact c where c.kind=:kind and (c.createdAt is null or c.createdAt<:end)
+                """,Object[].class).setParameter("kind",Contact.Kind.CUSTOMER).setParameter("end",end)
+            .setHint("jakarta.persistence.query.timeout",2500).getSingleResult();
+        return new CustomerDateCoverage((Instant)row[0],row[1]==null?0:((Number)row[1]).longValue());
+    }
+    List<CustomerDateCount> knownNewCustomers(Instant start,Instant end) {
+        var day="cast(floor((extract(epoch from c.created_at)+19800)/86400.0) as bigint)";
+        var query=entityManager.createNativeQuery("select "+day+",count(*) from crm_contact c "+
+                "where kind='CUSTOMER' and c.created_at>=:start and c.created_at<:end group by "+day)
+            .setParameter("start",start).setParameter("end",end).setHint("jakarta.persistence.query.timeout",2500);
+        @SuppressWarnings("unchecked") List<Object[]> rows=query.getResultList();
+        return rows.stream().map(r->new CustomerDateCount(LocalDate.ofEpochDay(((Number)r[0]).longValue()),
+                ((Number)r[1]).longValue())).toList();
+    }
+
     record CustomerBalance(long customerId, BigDecimal amount) {}
     List<CustomerBalance> debtors() {
         return entityManager.createQuery("""

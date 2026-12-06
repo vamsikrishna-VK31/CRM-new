@@ -4,90 +4,144 @@ import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleRepository;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.*;
-import java.util.Map;
+import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
 public class InvoiceService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
+    private static final BigDecimal ZERO = new BigDecimal("0.00");
     private final InvoiceRepository invoices;
     private final SaleRepository sales;
+    private final InvoiceLineRepository lines;
 
     public record IssueRequest(@NotNull @Positive Long saleId, LocalDate dueDate) {}
+    public record ConsolidatedRequest(@NotNull @Size(min=2,max=30) List<@NotNull @Positive Long> saleIds, LocalDate dueDate) {}
     public enum Status { OPEN, PART_PAID, PAID, CREDITED }
+    public record InvoiceItem(long saleId,String saleReference,long productId,long quantity,
+                              BigDecimal subtotal,BigDecimal tax,BigDecimal total) {}
     public record InvoiceView(long id, String number, long saleId, String saleReference, long customerId,
                               LocalDate issuedDate, LocalDate dueDate, BigDecimal subtotal, BigDecimal tax,
-                              BigDecimal total, BigDecimal paid, BigDecimal credited, BigDecimal outstanding, Status status, boolean overdue) {}
-    public record InvoicePage(java.util.List<InvoiceView> content, int number, int size, long totalElements, int totalPages) {}
+                              BigDecimal total, BigDecimal paid, BigDecimal credited, BigDecimal outstanding, Status status,
+                              boolean overdue,List<InvoiceItem> lines) {}
+    public record InvoicePage(List<InvoiceView> content, int number, int size, long totalElements, int totalPages) {}
 
-    public InvoiceService(InvoiceRepository invoices, SaleRepository sales) {
+    public InvoiceService(InvoiceRepository invoices, SaleRepository sales, InvoiceLineRepository lines) {
         this.invoices = invoices;
         this.sales = sales;
+        this.lines = lines;
     }
 
     @Transactional
     public InvoiceView issue(IssueRequest request, String actor) {
-        if (request.saleId() == null || request.saleId() < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid posted sale ID is required.");
+        if (request.saleId()==null || request.saleId()<1) {
+            throw failure(HttpStatus.BAD_REQUEST,"A valid posted sale ID is required.");
         }
-        // Reuse the sale row lock used by payment recording. Concurrent issuance and payment serialize.
-        var sale = sales.lockById(request.saleId()).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Posted sale not found."));
-        if (invoices.existsBySaleId(sale.id)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "An invoice already exists for this sale.");
-        }
-        Instant now = Instant.now();
-        LocalDate today = now.atZone(BUSINESS_ZONE).toLocalDate();
-        LocalDate due = request.dueDate() == null ? today.plusDays(30) : request.dueDate();
-        if (due.isBefore(today) || due.isAfter(today.plusYears(10))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Due date must be within 10 years of the issue date and not earlier than it.");
-        }
-        return view(invoices.saveAndFlush(new Invoice(sale, today, due, now, actor)), sale, today);
+        return issue(List.of(request.saleId()),request.dueDate(),actor);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
+    public InvoiceView consolidate(ConsolidatedRequest request,String actor){
+        if(request.saleIds()==null||request.saleIds().size()<2||request.saleIds().size()>30)
+            throw failure(HttpStatus.BAD_REQUEST,"Choose between two and 30 distinct posted sale IDs.");
+        return issue(request.saleIds(),request.dueDate(),actor);
+    }
+
+    private InvoiceView issue(List<Long> selected, LocalDate dueDate,String actor){
+        if(selected.stream().anyMatch(id->id==null||id<1)||new HashSet<>(selected).size()!=selected.size())
+            throw failure(HttpStatus.BAD_REQUEST,"Choose distinct valid posted sale IDs.");
+        Instant now=Instant.now();
+        LocalDate today=now.atZone(BUSINESS_ZONE).toLocalDate();
+        LocalDate due=dueDate==null?today.plusDays(30):dueDate;
+        if(due.isBefore(today)||due.isAfter(today.plusYears(10)))
+            throw failure(HttpStatus.BAD_REQUEST,"Due date must be within 10 years of the issue date and not earlier than it.");
+        // Global ascending order avoids deadlocks when invoices share any candidate line.
+        List<Sale> ordered=selected.stream().sorted().map(id->sales.lockById(id).orElseThrow(()->
+            failure(HttpStatus.NOT_FOUND,"Posted sale "+id+" not found."))).toList();
+        Sale first=ordered.getFirst();
+        if(ordered.stream().anyMatch(sale->!Objects.equals(sale.customerId,first.customerId)))
+            throw failure(HttpStatus.CONFLICT,"All posted sales must belong to the same customer.");
+        if(lines.existsBySaleIdIn(selected)||invoices.existsBySaleIdIn(selected))
+            throw failure(HttpStatus.CONFLICT,"An invoice already exists for at least one selected sale.");
+        Invoice invoice=new Invoice(first,today,due,now,actor);
+        invoice.lineCount=ordered.size();
+        invoice.subtotal=sumMoney(ordered.stream().map(s->s.subtotal).toList());
+        invoice.tax=sumMoney(ordered.stream().map(s->s.tax).toList());
+        invoice.total=sumMoney(ordered.stream().map(s->s.total).toList());
+        invoices.saveAndFlush(invoice);
+        var items=lines.saveAllAndFlush(ordered.stream().map(s->new InvoiceLine(invoice.id,s)).toList());
+        return view(invoice,items,ordered.stream().collect(Collectors.toMap(s->s.id,Function.identity())),today);
+    }
+
+    private static BigDecimal sumMoney(List<BigDecimal> amounts){
+        BigDecimal result=amounts.stream().reduce(ZERO,BigDecimal::add);
+        if(result.precision()>19)
+            throw failure(HttpStatus.BAD_REQUEST,"The combined amount exceeds the invoice limit.");
+        return result;
+    }
+
+    @Transactional(readOnly = true,isolation=Isolation.REPEATABLE_READ)
     public InvoiceView get(long id) {
-        var invoice = invoices.findById(id).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found."));
-        return view(invoice, sales.findById(invoice.saleId).orElse(null), LocalDate.now(BUSINESS_ZONE));
+        var invoice=invoices.findById(id).orElseThrow(()->failure(HttpStatus.NOT_FOUND,"Invoice not found."));
+        return views(List.of(invoice)).getFirst();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true,isolation=Isolation.REPEATABLE_READ)
     public InvoicePage list(int page, int size) {
-        if (page < 0 || size < 1 || size > 100) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Use a non-negative page and a page size from 1 to 100.");
-        }
-        var records = invoices.findAll(PageRequest.of(page, size, Sort.by("id").descending()));
-        Map<Long, Sale> related = sales.findAllById(records.stream().map(i -> i.saleId).toList()).stream()
-                .collect(Collectors.toMap(s -> s.id, Function.identity()));
-        LocalDate today = LocalDate.now(BUSINESS_ZONE);
-        var views = records.stream().map(i -> view(i, related.get(i.saleId), today)).toList();
-        return new InvoicePage(views, records.getNumber(), records.getSize(), records.getTotalElements(), records.getTotalPages());
+        if (page<0 || page>100_000 || size<1 || size>100)
+            throw failure(HttpStatus.BAD_REQUEST,"Use a non-negative page and a page size from 1 to 100.");
+        var records=invoices.findAll(PageRequest.of(page,size,Sort.by("id").descending()));
+        return new InvoicePage(views(records.getContent()),records.getNumber(),records.getSize(),records.getTotalElements(),records.getTotalPages());
     }
 
-    private static InvoiceView view(Invoice invoice, Sale sale, LocalDate today) {
-        if (sale == null || sale.paid == null || sale.credited == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "The linked sale payment ledger is unavailable.");
+    private List<InvoiceView> views(List<Invoice> records){
+        if(records.isEmpty())return List.of();
+        var items=lines.findByInvoiceIdInOrderBySaleIdAsc(records.stream().map(i->i.id).toList());
+        var itemsByInvoice=items.stream().collect(Collectors.groupingBy(i->i.invoiceId));
+        var saleIds=new HashSet<>(items.stream().map(i->i.saleId).toList());
+        // Development H2 does not run Flyway; old one-sale invoice headers remain readable.
+        records.stream().filter(i->i.lineCount==1&&!itemsByInvoice.containsKey(i.id)).forEach(i->saleIds.add(i.saleId));
+        var salesById=sales.findAllById(saleIds).stream().collect(Collectors.toMap(s->s.id,Function.identity()));
+        records.stream().filter(i->i.lineCount==1&&!itemsByInvoice.containsKey(i.id)).forEach(i->{
+            Sale legacy=salesById.get(i.saleId);
+            if(legacy!=null)itemsByInvoice.put(i.id,List.of(InvoiceLine.legacy(i,legacy)));
+        });
+        LocalDate today=LocalDate.now(BUSINESS_ZONE);
+        return records.stream().map(i->view(i,itemsByInvoice.getOrDefault(i.id,List.of()),salesById,today)).toList();
+    }
+
+    private static InvoiceView view(Invoice invoice,List<InvoiceLine> items,Map<Long,Sale> sales,LocalDate today){
+        BigDecimal paid=ZERO, credited=ZERO, total=ZERO;
+        for(var line:items){
+            var sale=sales.get(line.saleId);
+            if(sale==null||sale.paid==null||sale.credited==null||sale.paid.signum()<0||sale.credited.signum()<0
+                    ||line.total.compareTo(sale.paid.add(sale.credited))<0)
+                throw failure(HttpStatus.CONFLICT,"A linked sale payment ledger does not match its invoice line.");
+            total=total.add(line.total); paid=paid.add(sale.paid); credited=credited.add(sale.credited);
         }
-        BigDecimal paid = sale.paid;
-        BigDecimal credited = sale.credited;
-        BigDecimal remaining = invoice.total.subtract(paid).subtract(credited);
-        if (remaining.signum() < 0 || paid.signum() < 0 || credited.signum() < 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "The linked sale payment ledger does not match the invoice total.");
-        }
-        Status status = remaining.signum() == 0 ? (credited.signum() > 0 ? Status.CREDITED : Status.PAID)
-                : paid.signum() > 0 ? Status.PART_PAID : Status.OPEN;
-        return new InvoiceView(invoice.id, invoice.number, invoice.saleId, invoice.saleReference, invoice.customerId,
-                invoice.issuedDate, invoice.dueDate, invoice.subtotal, invoice.tax, invoice.total, paid, credited, remaining, status,
-                remaining.signum() > 0 && invoice.dueDate.isBefore(today));
+        if(items.size()!=invoice.lineCount||total.compareTo(invoice.total)!=0)
+            throw failure(HttpStatus.CONFLICT,"Invoice lines are missing or do not match the issued total.");
+        BigDecimal remaining=invoice.total.subtract(paid).subtract(credited);
+        Status status=remaining.signum()==0?(credited.signum()>0?Status.CREDITED:Status.PAID)
+                :paid.signum()>0?Status.PART_PAID:Status.OPEN;
+        return new InvoiceView(invoice.id,invoice.number,invoice.saleId,invoice.saleReference,invoice.customerId,
+                invoice.issuedDate,invoice.dueDate,invoice.subtotal,invoice.tax,invoice.total,paid,credited,remaining,
+                status,remaining.signum()>0&&invoice.dueDate.isBefore(today),
+                items.stream().map(l->new InvoiceItem(l.saleId,l.saleReference,l.productId,l.quantity,l.subtotal,l.tax,l.total)).toList());
+    }
+
+    private static ResponseStatusException failure(HttpStatus status,String message){
+        return new ResponseStatusException(status,message);
     }
 }

@@ -5,6 +5,7 @@ import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {Subscription, finalize} from 'rxjs';
+import {StaffHistoryComponent} from './staff-history.component';
 
 type Kind='LEAD'|'ORDER';
 type Choice={id:number;name?:string;reference?:string;stage?:string;state?:string};
@@ -13,7 +14,7 @@ type Listing={rows:Row[];page:number;hasNext:boolean;activeLeads:number;wonLeads
 
 @Component({
  selector:'crm-staff-assignments',
- imports:[FormsModule,MatButtonModule,DatePipe],
+ imports:[FormsModule,MatButtonModule,DatePipe,StaffHistoryComponent],
  changeDetection:ChangeDetectionStrategy.OnPush,
  styles:[`
  :host{display:block;margin-bottom:1rem}.assignment-form{margin:.75rem 0}
@@ -79,6 +80,7 @@ type Listing={rows:Row[];page:number;hasNext:boolean;activeLeads:number;wonLeads
    </div>
   }
  </article>
+ <crm-staff-history [token]="token" [employeeId]="employeeId" [refresh]="historyRevision()" />
  `,
 })
 export class StaffAssignmentsComponent implements OnChanges,OnDestroy {
@@ -102,6 +104,7 @@ export class StaffAssignmentsComponent implements OnChanges,OnDestroy {
  readonly choiceError=signal('');
  readonly error=signal('');
  readonly notice=signal('');
+ readonly historyRevision=signal(0);
  recordId:number|null=null;
  private auth(){return new HttpHeaders({Authorization:'Bearer '+this.token});}
  private url(){return '/api/employees/'+this.employeeId+'/assignments';}
@@ -133,7 +136,7 @@ export class StaffAssignmentsComponent implements OnChanges,OnDestroy {
  private write(url:string,payload:object,message:string){
   this.saving.set(true);this.error.set('');this.notice.set('');
   this.http.post<Row>(url,payload,{headers:this.auth()}).pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.saving.set(false))).subscribe({
-   next:()=>{this.recordId=null;this.notice.set(message);this.load(0);},
+   next:()=>{this.recordId=null;this.notice.set(message);this.load(0);this.historyRevision.update(x=>x+1);},
    error:(e:HttpErrorResponse)=>{this.pending.set(null);this.error.set(e.status===409?(e.error?.detail??'This record is already assigned or has changed. Refresh the page before retrying.'):'Unable to save the assignment.');},
   });
  }

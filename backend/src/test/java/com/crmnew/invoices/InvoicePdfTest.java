@@ -45,7 +45,8 @@ class InvoicePdfTest {
         return new InvoiceService.InvoiceView(17, number, 10, "SALES-17", 7,
                 LocalDate.parse("2026-01-01"), LocalDate.parse("2026-01-30"),
                 amount("100.00"), amount("18.00"), amount("118.00"), amount("12.00"), amount("4.00"), amount("102.00"),
-                InvoiceService.Status.PART_PAID, false);
+                InvoiceService.Status.PART_PAID, false, java.util.List.of(
+                    new InvoiceService.InvoiceItem(10,"SALES-17",12,1,amount("100.00"),amount("18.00"),amount("118.00"))));
     }
 
     private static BigDecimal amount(String value) { return new BigDecimal(value); }

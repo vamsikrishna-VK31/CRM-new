@@ -44,10 +44,14 @@ public class DashboardOverviewService {
     public record Activity(String type, String label, Instant at) {}
     public record Alert(String severity, String title, String detail) {}
     public record Coverage(boolean invoices, boolean customerGrowth) {}
+    public record CustomerGrowthPoint(LocalDate date, Long count) {}
+    public record CustomerGrowth(List<CustomerGrowthPoint> points, LocalDate earliestDatedRecord,
+                                 long undatedRecords, long datedNewCustomers, String note) {}
 
     public record Overview(int days, Instant asOf, Map<String, Kpi> kpis, List<Trend> trend,
                            List<Funnel> funnel, List<TopProduct> topProducts, List<Debtor> debtors,
-                           List<StockRisk> stockRisks, List<Activity> activity, List<Alert> alerts, Coverage coverage) {}
+                           List<StockRisk> stockRisks, List<Activity> activity, List<Alert> alerts, Coverage coverage,
+                           CustomerGrowth customerGrowth) {}
 
     @Transactional(readOnly = true)
     public Overview overview(int days) {
@@ -188,8 +192,21 @@ public class DashboardOverviewService {
                             + " units; reorder level " + risk.reorderLevel() + "."));
         }
         activities.sort(Comparator.comparing(Activity::at).reversed().thenComparing(Activity::label));
+        var customerGrowth=customerGrowth(firstDate,today,asOf);
         return new Overview(days, asOf, Collections.unmodifiableMap(kpis), chart, funnel, topProducts(productFigures), debtors(),
-                risks, activities.stream().limit(12).toList(), List.copyOf(alerts), new Coverage(true, false));
+                risks, activities.stream().limit(12).toList(), List.copyOf(alerts), new Coverage(true, customerGrowth.earliestDatedRecord()!=null),customerGrowth);
+    }
+
+    private CustomerGrowth customerGrowth(LocalDate first,LocalDate today,Instant asOf){
+        var coverage=queries.customerDateCoverage(asOf);
+        LocalDate earliest=coverage==null||coverage.firstKnown()==null?null:date(coverage.firstKnown());
+        long undated=coverage==null?0:coverage.undated();
+        Map<LocalDate,Long> counts=earliest==null?Map.of():queries.knownNewCustomers(start(first),asOf)
+                .stream().collect(Collectors.toMap(DashboardQueries.CustomerDateCount::date,DashboardQueries.CustomerDateCount::count));
+        var points=first.datesUntil(today.plusDays(1)).map(day->new CustomerGrowthPoint(day,
+                earliest==null||day.isBefore(earliest)?null:counts.getOrDefault(day,0L))).toList();
+        return new CustomerGrowth(points,earliest,undated,counts.values().stream().mapToLong(Long::longValue).sum(),
+                "Counts currently retained customer records by original creation date, including converted leads. Undated or deleted records are not estimated.");
     }
 
     private List<TopProduct> topProducts(Map<Long, ProductFigures> productFigures) {

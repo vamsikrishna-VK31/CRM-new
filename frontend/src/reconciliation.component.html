@@ -39,7 +39,10 @@
             <td>
               @if (credit.status==='UNMATCHED') {
                 <button mat-button type="button" (click)="open(credit)" [attr.aria-label]="'Link payment for ' + credit.reference">Link payment</button>
+              } @else if (canCorrect) {
+                <button mat-button type="button" (click)="openCorrection(credit)" [attr.aria-label]="'Unlink payment for ' + credit.reference">Unlink payment</button>
               }
+              <button mat-button type="button" (click)="showHistory(credit)" [attr.aria-label]="'Match history for ' + credit.reference">History</button>
             </td>
           </tr>
         }
@@ -73,6 +76,53 @@
           <button mat-flat-button type="submit" [disabled]="saving() || matchForm.invalid">{{ saving() ? 'Linking…' : 'Confirm link' }}</button>
         </div>
       </form>
+    </section>
+  </div>
+}
+
+@if (correcting(); as credit) {
+  <div class="modal-backdrop">
+    <section class="panel modal" role="dialog" aria-modal="true" aria-labelledby="bank-unmatch-title"
+        cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="bank-unmatch-title">Correct the match for {{ credit.reference }}</h2>
+      <p>Remove the link to payment #{{ credit.paymentId }} for {{ credit.amount | currency:'INR' }}. The bank credit, payment, and prior matching history will be retained.</p>
+      <form (ngSubmit)="unmatch()" #correctionForm="ngForm">
+        <label>Correction reason <textarea cdkFocusInitial name="reason" maxlength="500" required [(ngModel)]="correctionReason"></textarea></label>
+        @if (matchError()) { <p class="error alert" role="alert">{{ matchError() }}</p> }
+        <div class="form-actions">
+          <button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>
+          <button mat-flat-button type="submit" [disabled]="saving() || correctionForm.invalid || !correctionReason.trim()">
+            {{ saving()?'Unlinking…':'Confirm unlink' }}
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+}
+@if (viewing(); as credit) {
+  <div class="modal-backdrop">
+    <section class="panel modal" role="dialog" aria-modal="true" aria-labelledby="bank-history-title"
+        cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
+      <h2 id="bank-history-title">Match history for {{ credit.reference }}</h2>
+      @if (historyLoading()) { <p role="status">Loading match history…</p> }
+      @if (historyError()) { <p class="error alert" role="alert">{{ historyError() }}</p> }
+      @if (eventHistory(); as history) {
+        @for (event of history.rows; track event.version) {
+          <div class="history-event">
+            <strong>{{ event.action==='LINK'?'Linked':'Unlinked' }} payment #{{ event.paymentId }}</strong>
+            <small class="secondary">{{ event.actor }} · {{ event.eventAt | date:'medium' }}</small>
+            @if (event.reason) { <p class="correction-reason">{{ event.reason }}</p> }
+          </div>
+        } @empty { <p>No links have been recorded.</p> }
+        @if (history.hasNext || history.page>0) {
+          <div class="pager">
+            <button mat-button type="button" [disabled]="historyLoading() || history.page===0" (click)="showHistory(credit,history.page-1)">Newer</button>
+            <span>Page {{history.page+1}}</span>
+            <button mat-button type="button" [disabled]="historyLoading() || !history.hasNext" (click)="showHistory(credit,history.page+1)">Older</button>
+          </div>
+        }
+      }
+      <div class="form-actions"><button mat-button type="button" cdkFocusInitial (click)="close()">Close</button></div>
     </section>
   </div>
 }

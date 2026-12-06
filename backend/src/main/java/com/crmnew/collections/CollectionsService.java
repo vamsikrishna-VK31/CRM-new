@@ -22,10 +22,14 @@ class CollectionsService {
     // Use the original invoice snapshot and the sale payment ledger. Follow-up data cannot change money.
     private static final String SELECT = """
         select i.id, i.invoice_number, i.customer_id, c.name as customer_name, i.due_date,
-               i.total, s.paid, s.credited, i.total - s.paid - s.credited as outstanding
+               i.total, sum(s.paid) as paid, sum(s.credited) as credited,
+               i.total - sum(s.paid) - sum(s.credited) as outstanding
           from crm_invoice i
-          join crm_sale s on i.sale_id = s.id
+          left join crm_invoice_line l on l.invoice_id=i.id
+          join crm_sale s on coalesce(l.sale_id,i.sale_id)=s.id
           join crm_contact c on i.customer_id = c.id
+         where l.sale_id is not null or i.line_count=1
+         group by i.id,i.invoice_number,i.customer_id,c.name,i.due_date,i.total
         """;
 
     enum Filter { ALL, OVERDUE, ACTION_DUE }

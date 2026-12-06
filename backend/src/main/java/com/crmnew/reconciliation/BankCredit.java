@@ -12,6 +12,9 @@ class BankCredit {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) Long id;
     @Column(name = "bank_reference", nullable = false, unique = true, length = 100, updatable = false)
     String bankReference;
+    @Version
+    @org.hibernate.annotations.ColumnDefault("0")
+    @Column(nullable=false) Long version;
     @Column(nullable = false, updatable = false) LocalDate creditDate;
     @Column(nullable = false, precision = 19, scale = 2, updatable = false) BigDecimal amount;
     @Column(nullable = false, updatable = false) Instant importedAt;

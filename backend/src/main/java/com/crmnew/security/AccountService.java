@@ -40,7 +40,7 @@ class AccountService {
 
     static String canonical(String name) { return name.strip().toLowerCase(Locale.ROOT); }
 
-    private static String requirePassword(String value) {
+    static String requirePassword(String value) {
         if (value == null || value.isBlank() || value.length() < 12
                 || value.getBytes(StandardCharsets.UTF_8).length > 72 || value.indexOf(0) >= 0) {
             throw new IllegalArgumentException("Passwords require at least 12 characters and no more than 72 UTF-8 bytes");
@@ -102,7 +102,7 @@ class AccountService {
                 .map(x -> new AuditView(x.id, x.actor, x.subject, x.action, x.detail, x.recordedAt));
     }
 
-    private void audit(String actor, CrmAccount account, String action) {
+    void audit(String actor, CrmAccount account, String action) {
         AccessAudit event = new AccessAudit();
         event.actor = actor;
         event.subject = account.username;

@@ -14,6 +14,10 @@ class StockCount {
     Long productId;
     @Column(nullable = false, length = 80)
     String warehouse;
+    @Column(updatable=false)
+    Long identityId;
+    @Column(updatable=false)
+    Long reviewedTraceId;
     @Column(nullable = false)
     long expectedQuantity;
     @Column(nullable = false)

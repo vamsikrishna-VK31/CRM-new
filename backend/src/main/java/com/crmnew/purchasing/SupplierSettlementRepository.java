@@ -15,6 +15,7 @@ interface SupplierSettlementRepository extends JpaRepository<SupplierSettlementE
         BigDecimal getAmount();
     }
     Optional<SupplierSettlementEntry> findByReference(String reference);
+    List<SupplierSettlementEntry> findByBatchReferenceOrderByOrderIdAsc(String batchReference);
     Page<SupplierSettlementEntry> findByOrderId(long orderId, Pageable page);
     @Query("""
         select e.type as type, sum(e.amount) as amount from SupplierSettlementEntry e

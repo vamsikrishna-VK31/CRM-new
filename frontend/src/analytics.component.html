@@ -42,6 +42,7 @@
       @for(factor of view.health.factors;track factor.label){
         <div><dt>{{factor.label}}</dt><dd>
           @if(factor.value===null){<strong>Unavailable</strong>}@else{<strong>{{factor.value | number:'1.0-1'}}{{factor.unit==='%'?'%':' '+factor.unit}}</strong>}
+          @if(factor.points!==null){<span>{{factor.points}} / {{factor.maxPoints}} points</span>}
           <small>{{factor.reason || factor.method}}</small>
         </dd></div>
       }
@@ -61,18 +62,64 @@
     </details>
    </article>
    <article class="panel analytics-chart">
-    <h2>Recorded receipts vs. booked expenses</h2>
-    <p class="muted">Customer payments vs. operating expenses booked on each date. Not a bank cash-flow statement.</p>
+    <h2>Recorded cash movement</h2><p class="muted">{{view.cashFlow.coverage}}</p>
+    <p><strong>{{view.cashFlow.totals.netRecorded | currency:'INR'}}</strong> net movement in this period</p>
     <crm-dashboard-chart [labels]="labels()" [series]="cashSeries()" [dark]="dark()" type="bar"/>
-    <details class="analytics-details"><summary>View daily receipts and expense data</summary>
-     <div class="table-scroll" tabindex="0" aria-label="Daily receipts and expense data">
-      <table><caption class="analytics-visually-hidden">Daily receipts and expense data</caption><thead><tr><th scope="col">Date</th><th scope="col">Recorded receipts</th><th scope="col">Booked expenses</th></tr></thead>
-       <tbody>@for(p of data();track p.date){<tr><td>{{p.date}}</td><td>{{p.recordedReceipts | currency:'INR'}}</td><td>{{p.bookedExpenses | currency:'INR'}}</td></tr>}</tbody>
-      </table>
+    <details class="analytics-details"><summary>View recorded cash by category and date</summary>
+     <div class="table-scroll" tabindex="0" aria-label="Recorded cash movements">
+      <table><caption class="analytics-visually-hidden">Recorded cash movements</caption><thead><tr>
+       <th scope="col">Date</th><th scope="col">Customer receipts</th><th scope="col">Customer refunds</th>
+       <th scope="col">Supplier refunds</th><th scope="col">Supplier payments</th><th scope="col">Expense payments</th>
+      </tr></thead><tbody>
+       @for(p of cashPoints();track p.date){<tr><td>{{p.date}}</td><td>{{p.customerReceipts | currency:'INR'}}</td>
+        <td>{{p.customerRefunds | currency:'INR'}}</td><td>{{p.supplierRefunds | currency:'INR'}}</td>
+        <td>{{p.supplierPayments | currency:'INR'}}</td><td>{{p.expenseDisbursements | currency:'INR'}}</td></tr>}
+      </tbody></table>
      </div>
     </details>
    </article>
   </div>
+  <article class="panel analytics-dimensions">
+   <div class="analytics-flex"><div><h2>Observed finance inputs</h2>
+    <p class="muted">Report expense payments only after disbursement. For inventory turnover, use verified comparable actual-cost values at the two period boundaries.</p></div>
+    @if(view.inputs.canRecord){<div class="analytics-options">
+      <button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('expense')">Record expense payment</button>
+      <button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('valuation')">Record valuation</button>
+    </div>}
+   </div>
+   <dl class="analytics-health-factors">
+    <div><dt>Opening inventory value ({{view.inputs.openingValuationDate}} close)</dt><dd>
+      @if(view.inputs.openingValuation;as open){<strong>{{open.valueAmount | currency:'INR'}}</strong><small>{{open.sourceReference}} · {{open.recordedBy}}</small>}
+      @else { <small>Not recorded</small> }
+    </dd></div>
+    <div><dt>Closing inventory value ({{view.inputs.closingValuationDate}} close)</dt><dd>
+      @if(view.inputs.closingValuation;as close){<strong>{{close.valueAmount | currency:'INR'}}</strong><small>{{close.sourceReference}} · {{close.recordedBy}}</small>}
+      @else { <small>Not recorded</small> }
+    </dd></div>
+   </dl>
+   @if(inputNotice()){<p role="status">{{inputNotice()}}</p>}
+   @if(inputError()){<p role="alert" class="error">{{inputError()}}</p>}
+   @if(inputKind();as kind){
+    <form class="analytics-input-form" (ngSubmit)="saveInput()">
+     @if(kind==='expense'){
+      <label>Booked expense reference <input name="bookedExpenseReference" maxlength="80" [(ngModel)]="bookedExpenseReference" required></label>
+      <label>Payment date (IST) <input name="expenseDate" type="date" [(ngModel)]="expenseDate" required></label>
+      <label>Amount (INR) <input name="expenseAmount" inputmode="decimal" maxlength="20" [(ngModel)]="expenseAmount" required></label>
+      <label>Actual payment reference <input name="expenseReference" maxlength="80" [(ngModel)]="expenseReference" required></label>
+      <label class="analytics-check"><input type="checkbox" name="expenseVerified" [(ngModel)]="expenseVerified"> The payment already left the business. This only records it.</label>
+     }@else{
+      <label>End-of-day valuation date (IST) <input name="valuationDate" type="date" [max]="view.period.through" [(ngModel)]="valuationDate" required></label>
+      <label>Inventory at actual cost (INR) <input name="valuationAmount" inputmode="decimal" maxlength="20" [(ngModel)]="valuationAmount" required></label>
+      <label>Source document reference <input name="valuationReference" maxlength="80" [(ngModel)]="valuationReference" required></label>
+      <label class="analytics-check"><input type="checkbox" name="valuationVerified" [(ngModel)]="valuationVerified"> Verified actual cost as of this date. The record cannot be overwritten.</label>
+     }
+     <div class="analytics-options">
+      <button type="button" mat-button [disabled]="saving()" (click)="inputKind.set(null);inputError.set('')">Cancel</button>
+      <button type="submit" mat-flat-button [disabled]="saving()||!validInput()">{{saving()?'Saving…':'Save verified record'}}</button>
+     </div>
+    </form>
+   }
+  </article>
   <article class="panel analytics-dimensions">
    <div class="table-toolbar analytics-flex"><div><h2>Profitability by {{dimensionLabel()}}</h2>
      <p class="muted">Up to 12 ranked by gross profit. Operating expenses are not allocated to these records. @if(dimension()==='categories'){Groups use current catalog categories, not historical categories.}</p></div>
@@ -104,6 +151,16 @@
      <div><p>Estimated operating profit</p><strong>{{view.forecast.operatingProfit | currency:'INR'}}</strong></div>
     </div>
    }
+   <section aria-label="Forecast quality">
+    <h3>Quality on past months</h3><p>{{view.forecast.quality.note}}</p>
+    @if(view.forecast.quality.netSalesMae!==null){
+     <ul><li>Net sales: {{view.forecast.quality.netSalesMae | currency:'INR'}} average error vs.
+       {{view.forecast.quality.naiveNetSalesMae | currency:'INR'}} baseline.</li>
+      <li>Operating profit: {{view.forecast.quality.operatingProfitMae | currency:'INR'}} average error vs.
+       {{view.forecast.quality.naiveOperatingProfitMae | currency:'INR'}} baseline.</li></ul>
+     <p>{{view.forecast.quality.testedMonths}} holdout months tested.</p>
+    }
+   </section>
    <details class="analytics-details"><summary>View months used for this estimate</summary>
     <div class="table-scroll" tabindex="0" aria-label="Forecast inputs"><table>
      <caption class="analytics-visually-hidden">Forecast inputs</caption>
@@ -111,6 +168,23 @@
      <tbody>@for(m of view.forecast.sample;track m.month){<tr><td>{{m.month + '-01' | date:'MMMM y':'+0000'}}</td><td>{{m.netSales | currency:'INR'}}</td><td>{{m.operatingProfit | currency:'INR'}}</td><td>{{m.postedSales | number}}</td></tr>}</tbody>
     </table></div>
    </details>
+  </article>
+  <article class="panel analytics-dimensions">
+   <h2>14-day inventory demand planning</h2>
+   <p class="muted">Based on posted outbound sales over the last four closed weeks. Needs units sold in each of four consecutive seven-day windows. Inactive products and warehouses, quarantined returns, and expired lot stock are excluded. Estimates do not include reservations, replenishment, or unmet demand during stockouts.</p>
+   @if(view.inventoryForecast.length){
+    <div class="table-scroll" tabindex="0" aria-label="Inventory demand planning">
+     <table><caption class="analytics-visually-hidden">Inventory demand planning</caption><thead><tr>
+      <th scope="col">Product</th><th scope="col">Sellable stock</th><th scope="col">Units sold (28 days)</th>
+      <th scope="col">Observed weekly low–high</th><th scope="col">Estimated units (14 days)</th><th scope="col">Estimated days of cover</th>
+     </tr></thead><tbody>
+      @for(row of view.inventoryForecast;track row.sku){<tr><td><strong>{{row.product}}</strong><small class="analytics-row-detail">{{row.sku}}</small></td>
+       <td>{{row.sellable | number}}</td><td>{{row.observed28DayUnits | number}}</td>
+       <td>{{row.observedLowWeek | number}}–{{row.observedHighWeek | number}}</td>
+       <td>{{row.estimated14DayUnits | number:'1.0-1'}}</td><td>{{row.daysCover | number:'1.0-1'}}</td></tr>}
+     </tbody></table>
+    </div>
+   }@else{<p class="empty">No active product has posted demand in each of the four closed weeks.</p>}
   </article>
  }
 </section>

@@ -1,4 +1,4 @@
-import {Component, DestroyRef, inject, input, output, signal} from '@angular/core';
+import {Component, DestroyRef, ElementRef, HostListener, inject, input, output, signal, viewChild} from '@angular/core';
 import {HttpClient, HttpErrorResponse, HttpHeaders} from '@angular/common/http';
 import {CurrencyPipe} from '@angular/common';
 import {FormsModule} from '@angular/forms';
@@ -20,7 +20,7 @@ type Match = {
     <section class="panel product-lookup" aria-labelledby="product-lookup-title">
       <header class="lookup-header">
         <span class="lookup-icon"><crm-workspace-icon name="tracking"/></span>
-        <div><h2 id="product-lookup-title">Barcode or SKU lookup</h2><p id="product-lookup-hint">Type a code, or use a scanner that works like a keyboard, then press Enter. Codes must match exactly.</p></div>
+        <div><h2 id="product-lookup-title">Barcode or SKU lookup</h2><p id="product-lookup-hint">Scan with your camera, use a keyboard-style scanner, or type the exact code.</p></div>
       </header>
       <form (ngSubmit)="lookup()" class="lookup-form">
         <label><span>Barcode or SKU</span>
@@ -31,7 +31,15 @@ type Match = {
         @if(code()||searched()){
           <button mat-button type="button" (click)="clear()">Clear</button>
         }
+        <button mat-stroked-button type="button" [disabled]="scanning()" (click)="startCamera()">Scan with camera</button>
       </form>
+      <video #scanVideo class="scan-video" [hidden]="!scanning()" muted playsinline aria-label="Live barcode camera preview"></video>
+      @if(scanning()){
+        <div class="scan-status"><p role="status">Point the camera at one barcode. Video stays on this device.</p>
+          <button mat-button type="button" (click)="stopCamera()">Stop camera</button>
+        </div>
+      }
+      @if(cameraStatus()){<p class="lookup-status" role="status">{{cameraStatus()}}</p>}
       @if(loading()){
         <p role="status" class="muted">Looking up product…</p>
       }@else if(error()){
@@ -71,6 +79,9 @@ type Match = {
     .lookup-form{display:flex;flex-wrap:wrap;align-items:end;gap:7px}
     .lookup-form label{flex:1 1 180px;max-width:330px;min-width:0;display:grid;gap:4px;font-size:.76rem;font-weight:650}
     .lookup-form input{min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--canvas);color:var(--ink);padding:7px 9px;min-height:39px;font:inherit}
+    .scan-video{display:block;width:min(100%,26rem);margin-top:.8rem;max-height:17rem;object-fit:contain;border-radius:.6rem;background:#0f172a}
+    .scan-video[hidden]{display:none}
+    .scan-status{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;margin-top:.3rem;color:var(--muted);font-size:.8rem}
     .lookup-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;margin-top:8px}
     .lookup-match{min-width:0;border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--canvas)}
     .lookup-match header{display:flex;justify-content:space-between;align-items:start;gap:8px}
@@ -90,9 +101,92 @@ export class ProductLookupComponent {
   readonly searched = signal(false);
   readonly loading = signal(false);
   readonly error = signal('');
+  readonly scanning=signal(false);
+  readonly cameraStatus=signal('');
+  private readonly preview=viewChild.required<ElementRef<HTMLVideoElement>>('scanVideo');
+  private stream?:MediaStream;
+  private scanSession=0;
+  private frameTimer?:number;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private request?: Subscription;
+
+  constructor(){
+    this.destroy.onDestroy(()=>this.releaseCamera(false));
+  }
+
+  @HostListener('document:visibilitychange')
+  onVisibilityChange(){
+    if(document.hidden&&this.scanning())this.stopCamera();
+  }
+
+  async startCamera(){
+    if(this.scanning())return;
+    this.cameraStatus.set('');
+    if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+      this.cameraStatus.set('Camera scanning needs a supported browser on HTTPS. You can still type or scan the code with a keyboard-style scanner.');
+      return;
+    }
+    const session=++this.scanSession;
+    this.scanning.set(true);
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+        facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}
+      }});
+      if(this.scanSession!==session){stream.getTracks().forEach(t=>t.stop());return;}
+      this.stream=stream;
+      const video=this.preview().nativeElement;
+      video.srcObject=stream;
+      await video.play();
+      if(this.scanSession!==session)return;
+      const {createBarcodeFrameDecoder}=await import('./barcode-frame-decoder');
+      if(this.scanSession!==session)return;
+      const decode=createBarcodeFrameDecoder(), maxTime=Date.now()+60_000;
+      const check=()=>{
+        if(this.scanSession!==session)return;
+        if(Date.now()>=maxTime){
+          this.stopCamera();
+          this.cameraStatus.set('No barcode detected. Try again in better light, or enter the code manually.');
+          return;
+        }
+        let result:string|null;
+        try{result=decode(video);}
+        catch{
+          this.stopCamera();
+          this.cameraStatus.set('The camera feed stopped. Try again or enter the code manually.');
+          return;
+        }
+        const value=result?.trim();
+        if(value && value.length<=80 && !/[\x00-\x1f\x7f]/.test(value)){
+          this.stopCamera();
+          this.setCode(value);
+          this.cameraStatus.set('Code scanned. Checking for a matching product.');
+          this.lookup();
+        }else this.frameTimer=window.setTimeout(check,190);
+      };
+      check();
+    }catch(e){
+      if(this.scanSession!==session)return;
+      this.stopCamera();
+      this.cameraStatus.set(e instanceof DOMException && e.name==='NotAllowedError'
+        ?'Camera access was not allowed. Enter the code manually or enable camera access in this browser.'
+        :'Camera scanning is unavailable. Enter the code manually or try a different camera.');
+    }
+  }
+
+  stopCamera(){this.releaseCamera(true);}
+  private releaseCamera(updatePreview:boolean){
+    this.scanSession++;
+    if(this.frameTimer!==undefined)window.clearTimeout(this.frameTimer);
+    this.frameTimer=undefined;
+    this.stream?.getTracks().forEach(t=>t.stop());
+    this.stream=undefined;
+    this.scanning.set(false);
+    if(updatePreview){
+      const video=this.preview().nativeElement;
+      video.pause();video.srcObject=null;
+    }
+  }
 
   setCode(value: string) {
     if(value === this.code())return;
@@ -120,7 +214,7 @@ export class ProductLookupComponent {
       }
     });
   }
-  clear(){this.code.set('');this.resetResults();this.clearMovementFilter.emit();}
+  clear(){this.stopCamera();this.cameraStatus.set('');this.code.set('');this.resetResults();this.clearMovementFilter.emit();}
   private resetResults(){this.request?.unsubscribe();this.matches.set([]);this.searched.set(false);this.loading.set(false);this.error.set('');}
   label(value:string){return value.toLowerCase().replaceAll('_',' ');}
 }

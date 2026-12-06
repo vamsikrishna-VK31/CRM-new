@@ -37,11 +37,11 @@ export class SessionClient {
   void this.refresh().finally(onReady);
  }
 
- login(username:string,password:string):Observable<SessionInfo>{
+ login(username:string,password:string,code?:string):Observable<SessionInfo>{
   return defer(()=>{
    this.clear(false);
    const version=this.generation;
-   return from(this.lock(()=>firstValueFrom(this.http.post<SessionInfo>('/api/auth/login',{username,password}).pipe(timeout(12_000))))
+   return from(this.lock(()=>firstValueFrom(this.http.post<SessionInfo>('/api/auth/login',{username,password,...(code?{code}:{})}).pipe(timeout(12_000))))
     .then(info=>{
      if(version!==this.generation)throw new Error('Sign-in was superseded');
      this.schedule(info);

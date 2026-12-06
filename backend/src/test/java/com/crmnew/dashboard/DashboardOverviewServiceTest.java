@@ -123,6 +123,23 @@ class DashboardOverviewServiceTest {
     }
 
     @Test
+    void unknownDaysBeforeFirstDatedCustomerAreNotRenderedAsZero(){
+        when(sales.receivables()).thenReturn(BigDecimal.ZERO);
+        when(queries.customerDateCoverage(NOW)).thenReturn(new DashboardQueries.CustomerDateCoverage(
+                Instant.parse("2026-12-04T09:00:00Z"),7L));
+        when(queries.knownNewCustomers(any(),any())).thenReturn(List.of(
+                new DashboardQueries.CustomerDateCount(LocalDate.of(2026,12,4),2),
+                new DashboardQueries.CustomerDateCount(LocalDate.of(2026,12,6),1)));
+        var overview=service.snapshot(7,NOW);
+        var growth=overview.customerGrowth();
+        assertThat(overview.coverage().customerGrowth()).isTrue();
+        assertThat(growth.undatedRecords()).isEqualTo(7);
+        assertThat(growth.datedNewCustomers()).isEqualTo(3);
+        assertThat(growth.points()).extracting(DashboardOverviewService.CustomerGrowthPoint::count)
+                .containsExactly(null,null,null,null,2L,0L,1L);
+    }
+
+    @Test
     void invalidWindowIsRejectedWithoutQueryingDatabase() {
         assertThatThrownBy(() -> service.snapshot(31, NOW)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode().value()).isEqualTo(400));

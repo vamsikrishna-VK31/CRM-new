@@ -115,9 +115,61 @@ class StaffIntegrationTest {
         mvc.perform(json(post(otherUrl),input).header("Authorization",admin)).andExpect(status().isOk());
         mvc.perform(get(otherUrl).header("Authorization",admin)).andExpect(status().isOk()).andExpect(jsonPath("$.wonLeads").value(1));
 
+        mvc.perform(post("/api/orders/"+order+"/cancel").header("Authorization",admin)).andExpect(status().isOk());
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        mvc.perform(get("/api/employees/"+first+"/performance?from="+today+"&to="+today).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.outcomes.cancelledOrders").value(1))
+            .andExpect(jsonPath("$.outcomes.wonLeads").value(0))
+            .andExpect(jsonPath("$.evidence[0].recordId").value(order));
+
         mvc.perform(json(post("/api/admin/accounts"),Map.of("username","staff-view-sale","password","AssignmentRolePassword","role","SALES_EXECUTIVE"))
             .header("Authorization",admin)).andExpect(status().isCreated());
         mvc.perform(get(url).header("Authorization",loginAs("staff-view-sale","AssignmentRolePassword"))).andExpect(status().isForbidden());
+    }
+    @Test void preservesReleasedHistoryAndAssignsFirstTerminalEvidenceToTheThenCurrentEmployee() throws Exception {
+        String admin=login();
+        long first=employee(admin,"EMP-EVIDENCE-1",true),other=employee(admin,"EMP-EVIDENCE-2",true);
+        var created=body(mvc.perform(json(post("/api/leads"),Map.of("name","Original lead")).header("Authorization",admin))
+            .andExpect(status().isCreated()).andReturn());
+        long id=created.get("id").asLong();
+        var lead="/api/leads/"+id;
+        var a="/api/employees/"+first+"/assignments";
+        var b="/api/employees/"+other+"/assignments";
+        var command=Map.of("kind","LEAD","recordId",id);
+        var slot=body(mvc.perform(json(post(a),command).header("Authorization",admin)).andExpect(status().isOk()).andReturn());
+        var won=body(mvc.perform(json(patch(lead+"/stage"),Map.of("stage","WON","version",created.get("version").asLong()))
+            .header("Authorization",admin)).andExpect(status().isOk()).andReturn());
+        mvc.perform(json(post(a+"/"+slot.get("id").asLong()+"/release"),Map.of("version",slot.get("version").asLong()))
+            .header("Authorization",admin)).andExpect(status().isOk());
+        var otherSlot=body(mvc.perform(json(post(b),command).header("Authorization",admin))
+            .andExpect(status().isOk()).andReturn());
+        var reopened=body(mvc.perform(json(put(lead),Map.of("name","Renamed lead","stage","NEW","version",won.get("version").asLong()))
+            .header("Authorization",admin)).andExpect(status().isOk()).andReturn());
+        mvc.perform(json(put(lead),Map.of("name","Renamed lead","stage","LOST","version",reopened.get("version").asLong()))
+            .header("Authorization",admin)).andExpect(status().isOk());
+        mvc.perform(json(post(b+"/"+otherSlot.get("id").asLong()+"/release"),Map.of("version",otherSlot.get("version").asLong()))
+            .header("Authorization",admin)).andExpect(status().isOk());
+        mvc.perform(json(post(a),command).header("Authorization",admin)).andExpect(status().isOk());
+        mvc.perform(get(a+"/history").header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.rows.length()").value(1)).andExpect(jsonPath("$.rows[0].label").value("Original lead"))
+            .andExpect(jsonPath("$.rows[0].releaseState").value("WON")).andExpect(jsonPath("$.rows[0].releasedBy").value("admin"));
+        mvc.perform(get(b+"/history").header("Authorization",admin)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.rows[0].label").value("Renamed lead")).andExpect(jsonPath("$.rows[0].releaseState").value("LOST"));
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Kolkata"));
+        String firstPerformance="/api/employees/"+first+"/performance";
+        mvc.perform(get(firstPerformance+"?from="+today+"&to="+today)).andExpect(status().isUnauthorized());
+        mvc.perform(json(put("/api/employees/"+first+"/attendance/"+today),Map.of("status","PRESENT")).header("Authorization",admin))
+            .andExpect(status().isOk());
+        mvc.perform(get(firstPerformance+"?from="+today+"&to="+today).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.assignments.started").value(2))
+            .andExpect(jsonPath("$.assignments.released").value(1)).andExpect(jsonPath("$.attendance.present").value(1))
+            .andExpect(jsonPath("$.attendance.absent").value(0)).andExpect(jsonPath("$.outcomes.wonLeads").value(1))
+            .andExpect(jsonPath("$.evidence[0].recordId").value(id));
+        mvc.perform(get("/api/employees/"+other+"/performance?from="+today+"&to="+today).header("Authorization",admin))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.outcomes.lostLeads").value(0))
+            .andExpect(jsonPath("$.evidence").isEmpty());
+        mvc.perform(get(firstPerformance+"?from="+today.minusDays(366)+"&to="+today).header("Authorization",admin))
+            .andExpect(status().isBadRequest());
     }
     private long employee(String token,String code,boolean active) throws Exception {
         return body(mvc.perform(json(post("/api/employees"),Map.of("employeeCode",code,"name",code,"department","Sales","active",active))

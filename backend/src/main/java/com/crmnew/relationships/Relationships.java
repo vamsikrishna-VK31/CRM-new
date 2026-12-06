@@ -3,6 +3,8 @@ package com.crmnew.relationships;
 import com.crmnew.contacts.Contact;
 import com.crmnew.contacts.ContactRepository;
 import com.crmnew.contacts.ContactService;
+import com.crmnew.staff.StaffOutcomeLedger;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -40,6 +42,7 @@ class Relationships {
     private final ContactRepository contacts;
     private final ContactService contactService;
     private final JdbcTemplate jdbc;
+    @Autowired(required=false) private StaffOutcomeLedger outcomeLedger;
 
     Relationships(LeadConversionRepository conversions, ContactRepository contacts, ContactService contactService,
                   JdbcTemplate jdbc) {
@@ -61,8 +64,10 @@ class Relationships {
         Contact customer = contactService.create(Contact.Kind.CUSTOMER, new ContactService.Input(
                 lead.name, lead.company, lead.email, lead.phone, null, null, null, lead.gstNumber,
                 lead.address, lead.segment, lead.rating, null, null, null, null));
+        Contact.Stage before=lead.stage;
         lead.stage = Contact.Stage.WON;
         var conversion = conversions.saveAndFlush(new LeadConversion(lead, customer, Instant.now(), actor));
+        if(outcomeLedger!=null) outcomeLedger.recordLead(id,before,lead.stage);
         return result(conversion, true);
     }
 

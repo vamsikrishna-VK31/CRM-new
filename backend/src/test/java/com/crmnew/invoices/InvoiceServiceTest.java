@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -44,6 +45,49 @@ class InvoiceServiceTest {
         assertThat(invoices.countOutstanding()).isZero();
         assertThatThrownBy(() -> service.issue(new InvoiceService.IssueRequest(sale.id, initial.dueDate().plusDays(1)), "admin"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+    }
+
+    @Test
+    void consolidatesSameCustomerSalesAndPreventsAnyDuplicateLine() {
+        var first=sale("25.00");
+        var second=sale("40.00");
+        var consolidated=service.consolidate(new InvoiceService.ConsolidatedRequest(List.of(second.id,first.id),null),"accountant");
+        assertThat(consolidated.saleId()).isEqualTo(first.id);
+        assertThat(consolidated.lines().stream().map(InvoiceService.InvoiceItem::saleId)).containsExactly(first.id,second.id);
+        assertThat(consolidated.total()).isEqualByComparingTo("236.00");
+        assertThat(consolidated.tax()).isEqualByComparingTo("36.00");
+        assertThat(consolidated.paid()).isEqualByComparingTo("65.00");
+        assertThat(consolidated.outstanding()).isEqualByComparingTo("171.00");
+        assertThat(invoices.countOutstanding()).isEqualTo(1);
+        assertThat(service.get(consolidated.id())).isEqualTo(consolidated);
+        assertThatThrownBy(()->service.issue(new InvoiceService.IssueRequest(second.id,null),"accountant"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(409));
+    }
+
+    @Test
+    void rejectsMixedCustomerSalesAndRepeatedIds() {
+        var first=sale("0.00");
+        var other=sale("0.00");
+        other.customerId=22L; sales.saveAndFlush(other);
+        assertThatThrownBy(()->service.consolidate(new InvoiceService.ConsolidatedRequest(List.of(first.id,first.id),null),"accountant"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(()->service.consolidate(new InvoiceService.ConsolidatedRequest(List.of(first.id,other.id),null),"accountant"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThat(invoices.count()).isZero();
+    }
+
+    @Test
+    void legacyH2InvoiceWithoutLinesRemainsReadableAndCannotBeReissued(){
+        var oldSale=sale("20.00");
+        var instant=Instant.now();
+        var today=instant.atZone(ZoneId.of("Asia/Kolkata")).toLocalDate();
+        var stored=invoices.saveAndFlush(new Invoice(oldSale,today,today.plusDays(30),instant,"legacy"));
+        var read=service.get(stored.id);
+        assertThat(read.lines()).extracting(InvoiceService.InvoiceItem::saleId).containsExactly(oldSale.id);
+        assertThat(read.outstanding()).isEqualByComparingTo("98.00");
+        assertThat(invoices.countOutstanding()).isEqualTo(1);
+        assertThatThrownBy(()->service.consolidate(new InvoiceService.ConsolidatedRequest(List.of(oldSale.id,sale("0.00").id),null),"finance"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,e->assertThat(e.getStatusCode().value()).isEqualTo(409));
     }
 
     @Test

@@ -13,7 +13,7 @@
       <div class="table-scroll"><table>
         <thead><tr><th scope="col">Order</th><th scope="col">Supplier</th><th scope="col">Status</th><th scope="col">Settlement</th></tr></thead>
         <tbody>@for(order of orders();track order.orderId){
-          <tr><td>{{order.reference || ('#'+order.orderId)}}</td><td>{{order.vendor}}</td><td>{{order.status}}</td>
+          <tr><td>{{order.reference || ('#'+order.orderId)}} <small>(#{{order.orderId}})</small></td><td>{{order.vendor}}</td><td>{{order.status}}</td>
             <td><button mat-button type="button" (click)="open(order.orderId)" [disabled]="loading()||saving()||!!pending()" [attr.aria-label]="'View settlement for purchase order '+order.orderId">View settlement</button></td></tr>
         }</tbody>
       </table></div>
@@ -84,7 +84,7 @@
         <div class="table-scroll"><table>
           <thead><tr><th scope="col">Reference</th><th scope="col">Entry</th><th scope="col">Amount</th><th scope="col">Recorded</th><th scope="col">Recorded by</th></tr></thead>
           <tbody>@for(entry of current.entries;track entry.id){
-            <tr><td>{{entry.reference}}</td><td>{{entry.type==='PAYMENT'?'Payment sent':'Cash refund received'}}</td><td>{{entry.amount|currency:'INR'}}</td><td>{{entry.recordedAt|date:'medium'}}</td><td>{{entry.actor}}</td></tr>
+            <tr><td>{{entry.reference}}</td><td>{{entry.type==='PAYMENT'?(entry.partOfBatch?'Batch allocation':'Payment sent'):'Cash refund received'}}</td><td>{{entry.amount|currency:'INR'}}</td><td>{{entry.recordedAt|date:'medium'}}</td><td>{{entry.actor}}</td></tr>
           }</tbody>
         </table></div>
         @if(current.totalEntries>current.entrySize){
@@ -97,4 +97,6 @@
       } @else {<p>No entries on this page.</p>}
     </div>
   </section>
+  <crm-supplier-invoices [token]="token" [orderId]="current.orderId" [canRecord]="canRecord" />
 }
+<crm-supplier-cash-workspace [token]="token" [canRecord]="canRecord" (batchRecorded)="refreshOpenOrder()" />

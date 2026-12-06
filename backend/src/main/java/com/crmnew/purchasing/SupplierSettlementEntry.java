@@ -7,7 +7,7 @@ import org.hibernate.annotations.Immutable;
 
 @Entity
 @Immutable
-@Table(name = "crm_supplier_settlement")
+@Table(name = "crm_supplier_settlement", uniqueConstraints = @UniqueConstraint(name = "uq_supplier_batch_allocation",columnNames={"batch_reference","purchase_order_id"}))
 class SupplierSettlementEntry {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     Long id;
@@ -15,6 +15,8 @@ class SupplierSettlementEntry {
     long orderId;
     @Column(nullable = false, updatable = false, unique = true, length = 80)
     String reference;
+    @Column(length = 80, updatable = false)
+    String batchReference;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 12)
     SupplierSettlementService.Type type;

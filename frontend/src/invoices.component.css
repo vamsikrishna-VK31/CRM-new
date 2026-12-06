@@ -12,3 +12,7 @@
   .invoice-toolbar { flex-direction: column; align-items: stretch; }
   .invoice-actions { justify-content: flex-start; }
 }
+
+.invoice-toggle { display:flex; align-items:center; gap:.55rem; margin-bottom:.8rem; }
+.invoice-toggle input { inline-size:auto; }
+.invoice-items { list-style:disc; margin:.35rem 0 0 1.1rem; }

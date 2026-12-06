@@ -47,6 +47,12 @@ public class InvoiceController {
         return invoices.issue(request, principal.getName());
     }
 
+    @PostMapping("/consolidated")
+    @ResponseStatus(HttpStatus.CREATED)
+    public InvoiceService.InvoiceView consolidate(@Valid @RequestBody InvoiceService.ConsolidatedRequest request, Principal principal) {
+        return invoices.consolidate(request, principal.getName());
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ProblemDetail businessFailure(ResponseStatusException exception) {
         return ProblemDetail.forStatusAndDetail(exception.getStatusCode(),

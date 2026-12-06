@@ -1,4 +1,4 @@
-import {CurrencyPipe} from '@angular/common';
+import {CurrencyPipe, DatePipe} from '@angular/common';
 import {A11yModule} from '@angular/cdk/a11y';
 import {HttpClient, HttpErrorResponse, HttpHeaders} from '@angular/common/http';
 import {Component, DestroyRef, Input, OnChanges, inject, signal} from '@angular/core';
@@ -8,13 +8,15 @@ import {MatButtonModule} from '@angular/material/button';
 import {finalize, Subscription} from 'rxjs';
 
 type Credit = {id:number; reference:string; creditDate:string; amount:number; status:'UNMATCHED'|'MATCHED';
- importedBy:string; importedAt:string; paymentId:number|null; matchedBy:string|null; matchedAt:string|null;};
+ importedBy:string; importedAt:string; paymentId:number|null; matchedBy:string|null; matchedAt:string|null; version:number;};
 type Payment = {id:number; reference:string; amount:number; method:string;};
 type Page = {rows:Credit[]; hasNext:boolean};
+type MatchEvent = {version:number;paymentId:number;action:'LINK'|'UNLINK';reason:string|null;actor:string;eventAt:string};
+type LinkHistory = {rows:MatchEvent[];page:number;hasNext:boolean};
 
 @Component({
  selector:'crm-reconciliation',
- imports:[CurrencyPipe, FormsModule, MatButtonModule, A11yModule],
+ imports:[CurrencyPipe, DatePipe, FormsModule, MatButtonModule, A11yModule],
  templateUrl:'./reconciliation.component.html',
  styles:[`
  .bank-import { padding:1rem; }
@@ -22,14 +24,19 @@ type Page = {rows:Credit[]; hasNext:boolean};
  .secondary { display:block; color:var(--muted,inherit); font-size:.8rem; }
  .bank-upload { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; }
  .bank-upload input { max-width:100%; }
+ .correction-reason { white-space:pre-wrap; overflow-wrap:anywhere; }
+ .history-event { margin:.65rem 0; padding-left:.75rem; border-left:2px solid var(--line); }
+ textarea { display:block; inline-size:100%; min-block-size:5rem; resize:vertical; }
  `]
 })
 export class ReconciliationComponent implements OnChanges {
  @Input({required:true}) token = '';
+ @Input() canCorrect = false;
  private readonly http = inject(HttpClient);
  private readonly destroy = inject(DestroyRef);
  private listRequest?: Subscription;
  private paymentRequest?: Subscription;
+ private historyRequest?: Subscription;
  readonly rows = signal<Credit[]>([]);
  readonly choices = signal<Payment[]>([]);
  readonly page = signal(0);
@@ -41,6 +48,12 @@ export class ReconciliationComponent implements OnChanges {
  readonly matchError = signal('');
  readonly message = signal('');
  readonly matching = signal<Credit|null>(null);
+ readonly correcting = signal<Credit|null>(null);
+ readonly viewing = signal<Credit|null>(null);
+ readonly eventHistory = signal<LinkHistory|null>(null);
+ readonly historyError = signal('');
+ readonly historyLoading = signal(false);
+ correctionReason='';
  selected?: File;
  paymentId:number|null = null;
 
@@ -100,16 +113,43 @@ export class ReconciliationComponent implements OnChanges {
   this.paymentId=Number((event.target as HTMLSelectElement).value)||null;
  }
  close():void {
-  if(!this.saving()){this.paymentRequest?.unsubscribe();this.matching.set(null);}
+  if(!this.saving()){this.paymentRequest?.unsubscribe();this.matching.set(null);this.correcting.set(null);this.viewing.set(null);this.historyRequest?.unsubscribe();}
  }
  match():void {
   const row=this.matching();
   if(!row||!this.paymentId||!Number.isSafeInteger(this.paymentId)||this.saving()) return;
   this.matchError.set('');this.saving.set(true);
-  this.http.put<Credit>('/api/reconciliation/'+row.id+'/match',{paymentId:this.paymentId},{headers:this.headers()})
+  this.http.put<Credit>('/api/reconciliation/'+row.id+'/match',{paymentId:this.paymentId,version:row.version},{headers:this.headers()})
    .pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.saving.set(false))).subscribe({
     next:()=>{this.matching.set(null);this.message.set('Linked '+row.reference+' to recorded payment #'+this.paymentId+'.');this.load();},
     error:e=>this.matchError.set(this.detail(e,'Unable to link this payment.'))
+   });
+ }
+
+ openCorrection(row:Credit):void {
+  if(!this.canCorrect||row.paymentId===null||this.saving())return;
+  this.matchError.set('');this.message.set('');this.correctionReason='';this.correcting.set(row);
+ }
+ unmatch():void {
+  const row=this.correcting(),reason=this.correctionReason.trim();
+  if(!this.canCorrect||!row||row.paymentId===null||!reason||reason.length>500||this.saving())return;
+  this.matchError.set('');this.saving.set(true);
+  this.http.put<Credit>('/api/reconciliation/'+row.id+'/unmatch',
+    {paymentId:row.paymentId,version:row.version,reason},{headers:this.headers()})
+   .pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.saving.set(false))).subscribe({
+    next:()=>{this.correcting.set(null);this.message.set('Removed the link for '+row.reference+'. The recorded payment was not changed.');this.load();},
+    error:e=>this.matchError.set(this.detail(e,'Unable to correct this bank credit link.'))
+   });
+ }
+ showHistory(row:Credit,page=0):void {
+  if(page<0)return;
+  this.historyRequest?.unsubscribe();
+  if(this.viewing()?.id!==row.id)this.eventHistory.set(null);
+  this.viewing.set(row);this.historyError.set('');this.historyLoading.set(true);
+  this.historyRequest=this.http.get<LinkHistory>('/api/reconciliation/'+row.id+'/history',
+    {headers:this.headers(),params:{page,size:25}})
+   .pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.historyLoading.set(false))).subscribe({
+    next:r=>this.eventHistory.set(r),error:e=>this.historyError.set(this.detail(e,'Unable to read match history.'))
    });
  }
 

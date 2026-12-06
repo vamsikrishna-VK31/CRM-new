@@ -53,6 +53,25 @@
         </div></article>
       </div>
     </section>
+    <article class="dash-panel" aria-labelledby="customer-growth-title">
+      <div class="dash-panel-heading"><div><h3 id="customer-growth-title">Customer acquisition</h3><p>{{overview.customerGrowth.note}}</p></div>
+        @if(canOpen('Customers')) { <button mat-button (click)="selectWorkspace.emit('Customers')">Customers</button> }
+      </div>
+      @if(overview.coverage.customerGrowth) {
+        <p>{{overview.customerGrowth.datedNewCustomers}} dated new customers in this period.
+          @if(overview.customerGrowth.undatedRecords){ {{overview.customerGrowth.undatedRecords}} current customer records lack a creation date. }
+        </p>
+        @if(customerGrowthPoints().length) {
+          <crm-dashboard-chart [labels]="customerGrowthLabels()" [series]="customerGrowthSeries()" [dark]="dark()" [currency]="false" type="bar"/>
+        }
+        <details class="dash-data"><summary>View customer counts by date</summary>
+          <div class="table-scroll" tabindex="0" aria-label="Customer acquisition table"><table>
+            <caption class="sr-text">Dated customer acquisition in IST</caption><thead><tr><th scope="col">Date</th><th scope="col">New customers</th></tr></thead>
+            <tbody>@for(p of overview.customerGrowth.points;track p.date){<tr><td>{{shortDate(p.date)}}</td><td>{{p.count??'Not measured'}}</td></tr>}</tbody>
+          </table></div>
+        </details>
+      } @else { <p class="dash-empty small">No reliably dated customer records yet. Older undated records aren’t counted as zero acquisitions.</p> }
+    </article>
     <section aria-labelledby="action-title">
       <div class="dash-heading"><div><span class="eyebrow">OPERATIONS</span><h2 id="action-title">Where to focus</h2></div></div>
       <div class="dash-grid details-grid">
@@ -74,9 +93,8 @@
       <article class="dash-panel"><div class="dash-panel-heading"><div><h3>Alerts</h3><p>Signals from recorded business data</p></div></div>
        @for(alert of overview.alerts;track $index){<div class="dash-row"><div><b>{{alert.title}}</b><small>{{alert.detail}}</small></div><span class="alert-severity" [class.urgent]="alert.severity==='critical'">{{pretty(alert.severity)}}</span></div>}@empty{<p class="dash-empty small">No active alerts.</p>}
       </article>
-      @if(!overview.coverage.invoices||!overview.coverage.customerGrowth){<article class="dash-panel dash-coverage"><div class="dash-panel-heading"><div><h3>Data coverage</h3><p>What this dashboard can and cannot measure</p></div></div><ul>
+      @if(!overview.coverage.invoices){<article class="dash-panel dash-coverage"><div class="dash-panel-heading"><div><h3>Data coverage</h3><p>What this dashboard can and cannot measure</p></div></div><ul>
        @if(!overview.coverage.invoices){<li>Invoice balances aren’t available. Pending collections reflect unpaid posted sales, not an invoice ledger.</li>}
-       @if(!overview.coverage.customerGrowth){<li>Customer growth isn’t measured because historical customer creation dates are unavailable.</li>}
       </ul></article>}
     </section>
   }

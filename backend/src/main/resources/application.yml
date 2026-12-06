@@ -16,6 +16,7 @@ crm:
   jwt-secret: ${CRM_JWT_SECRET}
   admin-password: ${CRM_ADMIN_PASSWORD}
   bootstrap-version: ${CRM_BOOTSTRAP_VERSION:0}
+  mfa-key: ${CRM_MFA_KEY:}
 server:
   error:
     include-message: never

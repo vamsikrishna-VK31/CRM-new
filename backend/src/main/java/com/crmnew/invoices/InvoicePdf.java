@@ -2,6 +2,7 @@ package com.crmnew.invoices;
 
 import com.crmnew.reports.ReportFiles;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 
 final class InvoicePdf {
@@ -21,12 +22,10 @@ final class InvoicePdf {
             case PAID -> "Paid";
             case CREDITED -> "Settled with credit";
         };
-        return ReportFiles.documentPdf("Invoice " + number,
-                "Internal invoice copy. Not a GST e-invoice or an IRN document.", List.of(
+        List<String> text=new ArrayList<>(List.of(
                         "Invoice number: " + number,
                         "Issued date: " + invoice.issuedDate(),
                         "Due date: " + invoice.dueDate(),
-                        "Posted sale: " + invoice.saleReference() + " (#" + invoice.saleId() + ")",
                         "Customer ID: " + invoice.customerId(),
                         "",
                         "Subtotal before tax: " + amount(invoice.subtotal()),
@@ -35,8 +34,13 @@ final class InvoicePdf {
                         "Recorded payments: " + amount(invoice.paid()),
                         "Posted credits: " + amount(invoice.credited()),
                         "Outstanding balance: " + amount(invoice.outstanding()),
-                        "Payment status: " + status
+                        "Payment status: " + status,
+                        ""
                 ));
+        invoice.lines().forEach(line->text.add("Posted sale: "+line.saleReference()+" (#"+line.saleId()+") · "
+                +line.quantity()+" unit(s) · "+amount(line.total())));
+        return ReportFiles.documentPdf("Invoice " + number,
+                "Internal invoice copy. Not a GST e-invoice or an IRN document.", text);
     }
 
     private static String amount(BigDecimal value) { return "INR " + value.toPlainString(); }

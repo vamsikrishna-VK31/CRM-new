@@ -26,8 +26,9 @@ public class SalesReturnController {
 
     @GetMapping("/options/{saleId}")
     public SalesReturnService.ReturnOptions options(@PathVariable long saleId,
-            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
-        return service.options(saleId,page,size);
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size,
+            @RequestParam(defaultValue="false") boolean includeNonSellable){
+        return service.options(saleId,page,size,includeNonSellable);
     }
 
     @PostMapping @ResponseStatus(HttpStatus.CREATED)

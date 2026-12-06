@@ -5,10 +5,11 @@ import {FormsModule} from '@angular/forms';
 import {CurrencyPipe,DatePipe} from '@angular/common';
 import {MatButtonModule} from '@angular/material/button';
 import {Subscription} from 'rxjs';
+import {AllocationLine,DeliveryAllocation,OrderDeliveryAllocationsComponent} from './order-delivery-allocations.component';
 type Sale={id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;credited?:number;postedAt:string};
 type Payment={id:number;saleId:number;reference:string;amount:number;method:string;recordedAt:string};
 type Page<T>={content:T[];totalElements:number};
-@Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule,A11yModule],template:`
+@Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule,A11yModule,OrderDeliveryAllocationsComponent],template:`
 <article class="panel">
 <div class="table-toolbar"><div><h2>{{payments?'Payment history':'Posted sales'}}</h2><small>{{total()}} records</small></div><button mat-button (click)="load()">Refresh</button>@if((payments&&canPay)||(!payments&&canPost)){<button mat-flat-button (click)="open()">{{payments?'Record payment':'Post sale'}}</button>}</div>
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
@@ -21,13 +22,23 @@ type Page<T>={content:T[];totalElements:number};
 @if(editing()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Record transaction" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="!busy()&&editing.set(false)"><h2>{{payMode()?'Record payment':'Post sale'}}</h2><p>Posted transactions cannot be edited in this workspace.</p><form (ngSubmit)="save()"><div class="fields">
 <label>Unique reference<input name="reference" [(ngModel)]="reference" required maxlength="80"></label>
 @if(payMode()){<label>Sale ID<input name="saleId" type="number" min="1" [(ngModel)]="saleId" required></label><label>Amount (INR)<input name="amount" type="number" min="0.01" step="0.01" [(ngModel)]="amount" required></label><label>Payment method<select name="method" [(ngModel)]="method">@for(m of methods;track m){<option [value]="m">{{m}}</option>}</select></label>}
-@else {<label>Customer ID<input name="customerId" type="number" min="1" [(ngModel)]="customerId" required></label><label>Product ID<input name="productId" type="number" min="1" [(ngModel)]="productId" required></label><label>Warehouse<input name="warehouse" [(ngModel)]="warehouse" required maxlength="80"></label><label>Quantity<input name="quantity" type="number" min="1" step="1" [(ngModel)]="quantity" required></label>}
-</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="editing.set(false)">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Confirm transaction'}}</button></div></form></section></div>}
+@else {<label>Customer ID<input name="customerId" type="number" min="1" [(ngModel)]="customerId" required></label><label>Product ID<input name="productId" type="number" min="1" [ngModel]="productId" (ngModelChange)="productId=$event; updateAllocationLines()" required></label><label>Warehouse<input name="warehouse" [ngModel]="warehouse" (ngModelChange)="warehouse=$event; updateAllocationLines()" required maxlength="80"></label><label>Quantity<input name="quantity" type="number" min="1" step="1" [ngModel]="quantity" (ngModelChange)="quantity=$event; updateAllocationLines()" required></label>}
+</div>@if(!payMode()&&allocationLines().length){
+  <crm-order-delivery-allocations [token]="token" [lines]="allocationLines()" [directWarehouse]="warehouse.trim()" (checked)="directAllocations.set($event)"/>
+}@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="editing.set(false)">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()||(!payMode()&&directAllocations()===null)">{{busy()?'Saving…':'Confirm transaction'}}</button></div></form></section></div>}
 `})
 export class SalesComponent implements OnChanges,OnDestroy {
  @Input({required:true}) token=''; @Input() payments=false; @Input() canPost=true; @Input() canPay=true;
  private http=inject(HttpClient);private read?:Subscription;private write?:Subscription;
  sales=signal<Sale[]>([]);receipts=signal<Payment[]>([]);total=signal(0);page=signal(0);loading=signal(false);busy=signal(false);editing=signal(false);payMode=signal(false);error=signal('');
+ allocationLines=signal<AllocationLine[]>([]);
+ directAllocations=signal<DeliveryAllocation[]|null>(null);
+ updateAllocationLines(){
+  const next=this.productId, qty=this.quantity;
+  this.directAllocations.set(null);
+  this.allocationLines.set(next!==null && Number.isSafeInteger(next) && next>0 && Number.isSafeInteger(qty)&& qty>=1&&qty<=1_000_000_000&&!!this.warehouse.trim()
+     ?[{id:1,productId:next,productName:'Sale product #'+next,quantity:qty}]:[]);
+ }
  reference='';saleId:number|null=null;customerId:number|null=null;productId:number|null=null;warehouse='';quantity=1;amount:number|null=null;method='CASH';methods=['CASH','UPI','BANK_TRANSFER','CREDIT_CARD'];
  outstanding(s:Sale){return Math.max(0,Math.round((s.total-s.paid-(s.credited??0))*100)/100)}
  private headers(){return new HttpHeaders({Authorization:'Bearer '+this.token})}
@@ -36,6 +47,6 @@ export class SalesComponent implements OnChanges,OnDestroy {
  load(){this.read?.unsubscribe();this.loading.set(true);this.error.set('');const suffix='?page='+this.page()+'&size=25';if(this.payments){this.read=this.http.get<Page<Payment>>('/api/payments'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.receipts.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}else{this.read=this.http.get<Page<Sale>>('/api/sales'+suffix,{headers:this.headers()}).subscribe({next:r=>{this.sales.set(r.content);this.total.set(r.totalElements);this.loading.set(false)},error:()=>this.failedLoad()})}}
  private failedLoad(){this.loading.set(false);this.error.set('Unable to load transactions.')}
  move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
- open(id?:number){this.payMode.set(this.payments||id!==undefined);this.saleId=id??null;this.reference='';this.customerId=null;this.productId=null;this.warehouse='';this.quantity=1;this.amount=null;this.method='CASH';this.error.set('');this.editing.set(true)}
- save(){if(this.busy()||!this.reference.trim())return;const pay=this.payMode();if(pay?(!Number.isInteger(this.saleId)||!this.amount||this.amount<=0):(!Number.isInteger(this.customerId)||!Number.isInteger(this.productId)||!Number.isInteger(this.quantity)||this.quantity<1||!this.warehouse.trim())){this.error.set('Enter valid transaction details.');return}this.busy.set(true);this.error.set('');const url=pay?'/api/sales/'+this.saleId+'/payments':'/api/sales';const body=pay?{reference:this.reference,amount:this.amount,method:this.method}:{reference:this.reference,customerId:this.customerId,productId:this.productId,warehouse:this.warehouse,quantity:this.quantity};this.write=this.http.post(url,body,{headers:this.headers()}).subscribe({next:()=>{this.busy.set(false);this.editing.set(false);this.load()},error:e=>{this.busy.set(false);this.error.set(e.status===409?'Transaction conflicts with existing records, available stock or outstanding balance.':'Unable to record transaction. Verify details before retrying.')}})}
+ open(id?:number){this.payMode.set(this.payments||id!==undefined);this.saleId=id??null;this.reference='';this.customerId=null;this.productId=null;this.warehouse='';this.quantity=1;this.amount=null;this.method='CASH';this.error.set('');this.updateAllocationLines();this.editing.set(true)}
+ save(){if(this.busy()||!this.reference.trim()||(!this.payMode()&&this.directAllocations()===null))return;const pay=this.payMode();if(pay?(!Number.isInteger(this.saleId)||!this.amount||this.amount<=0):(!Number.isInteger(this.customerId)||!Number.isInteger(this.productId)||!Number.isInteger(this.quantity)||this.quantity<1||!this.warehouse.trim())){this.error.set('Enter valid transaction details.');return}this.busy.set(true);this.error.set('');const url=pay?'/api/sales/'+this.saleId+'/payments':'/api/sales';const body=pay?{reference:this.reference,amount:this.amount,method:this.method}:{reference:this.reference,customerId:this.customerId,productId:this.productId,warehouse:this.warehouse,quantity:this.quantity,allocations:this.directAllocations()?.map(({identityId,quantity})=>({identityId,quantity}))};this.write=this.http.post(url,body,{headers:this.headers()}).subscribe({next:()=>{this.busy.set(false);this.editing.set(false);this.load()},error:e=>{this.busy.set(false);this.error.set(typeof e.error?.detail==='string'?e.error.detail:e.status===409?'Transaction conflicts with existing records, available stock or outstanding balance.':'Unable to record transaction. Verify details before retrying.')}})}
 }

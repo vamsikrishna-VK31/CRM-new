@@ -2,7 +2,7 @@
   <div class="table-toolbar invoice-toolbar">
     <div>
       <h2>Issued invoices</h2>
-      <small>{{ count() }} invoices · Outstanding amounts follow recorded sale payments and posted credits.</small>
+      <small>{{ count() }} invoices · Balances follow recorded payments, refunds, and posted credits.</small>
     </div>
     <div class="invoice-actions">
       <button mat-button type="button" [disabled]="loading()" (click)="load()">Refresh</button>
@@ -21,9 +21,9 @@
       <table>
         <thead>
           <tr>
-            <th scope="col">Invoice</th><th scope="col">Posted sale</th><th scope="col">Issued</th>
+            <th scope="col">Invoice</th><th scope="col">Posted sales</th><th scope="col">Issued</th>
             <th scope="col">Due</th><th scope="col" class="number">Total</th>
-            <th scope="col" class="number">Paid</th><th scope="col" class="number">Credits</th><th scope="col" class="number">Outstanding</th>
+            <th scope="col" class="number">Net paid</th><th scope="col" class="number">Credits</th><th scope="col" class="number">Outstanding</th>
             <th scope="col">Status</th><th scope="col">Document</th>
           </tr>
         </thead>
@@ -31,7 +31,16 @@
           @for (invoice of rows(); track invoice.id) {
             <tr>
               <td><strong>{{ invoice.number }}</strong></td>
-              <td>{{ invoice.saleReference }} <small>#{{ invoice.saleId }}</small></td>
+              <td>
+                @if (invoice.lines.length === 1) { {{ invoice.saleReference }} <small>#{{ invoice.saleId }}</small> }
+                @else {
+                  <details><summary>{{ invoice.lines.length }} posted sales</summary>
+                    <ul class="invoice-items">@for (line of invoice.lines; track line.saleId) {
+                      <li>{{ line.saleReference }} (#{{ line.saleId }}) · {{ line.quantity }} units · {{ line.total | currency:'INR' }}</li>
+                    }</ul>
+                  </details>
+                }
+              </td>
               <td><time [attr.datetime]="invoice.issuedDate">{{ invoice.issuedDate }}</time></td>
               <td><time [attr.datetime]="invoice.dueDate">{{ invoice.dueDate }}</time></td>
               <td class="number">{{ invoice.total | currency:'INR' }}</td>
@@ -53,7 +62,7 @@
   } @else if (!error()) {
     <div class="empty">
       <strong>No invoices have been issued</strong>
-      <p>An invoice can be issued for an existing posted sale.</p>
+      <p>Issue an invoice for one or more posted sales from the same customer.</p>
     </div>
   }
   @if (totalPages() > 1) {
@@ -64,24 +73,33 @@
     </div>
   }
 </article>
+<crm-customer-refunds [token]="token" [canRecord]="canRefund" (changed)="load()" />
 
 @if (editing()) {
   <div class="modal-backdrop">
     <section class="panel modal invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-title"
       cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
       <h2 id="invoice-title">Issue an invoice</h2>
-      <p>The invoice takes its total and tax from the posted sale. It does not charge or record a payment.</p>
+      <p>The invoice takes its total and tax from the selected posted sales. It does not charge or record a payment.</p>
       <form (ngSubmit)="issue()" #invoiceForm="ngForm">
+        <label class="invoice-toggle"><input cdkFocusInitial type="checkbox" name="consolidate" [(ngModel)]="consolidate">
+          Consolidate multiple sales from the same customer
+        </label>
         <div class="fields">
-          <label>Posted sale ID
-            <input cdkFocusInitial type="number" name="saleId" min="1" step="1" required [(ngModel)]="saleId">
-          </label>
+          @if (consolidate) {
+            <label>Posted sale IDs
+              <input name="saleIds" required maxlength="620" [(ngModel)]="saleIds" placeholder="For example: 101, 102, 103">
+              <small>Enter 2–30 distinct IDs, separated by commas or spaces. Each sale can be invoiced only once.</small>
+            </label>
+          } @else {
+            <label>Posted sale ID <input type="number" name="saleId" min="1" step="1" required [(ngModel)]="saleId"></label>
+          }
           <label>Due date
             <input type="date" name="dueDate" [(ngModel)]="dueDate">
             <small>Leave blank for 30 days after issue.</small>
           </label>
         </div>
-        @if (saleChoices().length > 0) {
+        @if (!consolidate && saleChoices().length > 0) {
           <label>Or choose from recent sales
             <select name="saleChoice" [value]="saleId ?? ''" (change)="chooseSale($any($event.target).value)">
               <option value="">Select recent sale</option>

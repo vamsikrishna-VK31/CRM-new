@@ -39,7 +39,39 @@ class StockTrackingController {
     @PostMapping("/identities/{identityId}/movements")
     @ResponseStatus(HttpStatus.CREATED)
     List<StockTrackingService.TraceView> move(@PathVariable long identityId, @Valid @RequestBody StockTrackingService.MoveInput input, Principal actor) {
-        return tracking.post(identityId, input, actor.getName());
+        return tracking.postManual(identityId, input, actor.getName());
+    }
+
+    @GetMapping("/identities/{identityId}/balance")
+    StockTrackingService.IdentityQuantityView identityBalance(@PathVariable long identityId,@RequestParam String warehouse) {
+        return tracking.identityBalance(identityId,warehouse);
+    }
+    @GetMapping("/identities/{identityId}/counts")
+    Page<StockTrackingService.CountView> identityCounts(@PathVariable long identityId,@RequestParam(defaultValue="0") int page,
+                                                       @RequestParam(defaultValue="25") int size) {
+        return tracking.identityCounts(identityId,page,size);
+    }
+    @PostMapping("/identities/{identityId}/counts")
+    StockTrackingService.CountView identityCount(@PathVariable long identityId,
+                         @Valid @RequestBody StockTrackingService.CountInput input,Principal actor) {
+        return tracking.recordIdentityCount(identityId,input,actor.getName());
+    }
+    @GetMapping("/products/{productId}/quarantine")
+    Page<StockTrackingService.CustodyView> quarantined(@PathVariable long productId,@RequestParam(defaultValue="0") int page,
+                                                      @RequestParam(defaultValue="25") int size) {
+        return tracking.quarantined(productId,page,size);
+    }
+
+    @GetMapping("/products/{productId}/quarantine/disposals")
+    Page<StockTrackingService.DisposalView> disposalHistory(@PathVariable long productId,@RequestParam(defaultValue="0") int page,
+                                                               @RequestParam(defaultValue="25") int size){
+        return tracking.disposalHistory(productId,page,size);
+    }
+    @PostMapping("/quarantine/{custodyId}/disposal")
+    @ResponseStatus(HttpStatus.CREATED)
+    StockTrackingService.DisposalView recordDisposal(@PathVariable long custodyId,
+                        @Valid @RequestBody StockTrackingService.DisposalInput input,Principal actor){
+        return tracking.recordDisposal(custodyId,input,actor.getName());
     }
 
     @GetMapping("/products/{productId}/balance")

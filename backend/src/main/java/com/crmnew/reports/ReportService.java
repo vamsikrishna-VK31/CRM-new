@@ -43,8 +43,14 @@ public class ReportService {
             """,
             "instant","SKU|Product|Net units:number|Net sales:currency|Net COGS:currency|Gross profit:currency|Gross margin:percent"),
         INVOICES("Invoice balances","Issued in the selected IST dates. Amounts and overdue flags use current linked sale balances, not balances as of the end date. Issued timestamp in exports is UTC.",
-            "select i.number,i.issuedAt,i.dueDate,i.customerId,i.subtotal,i.tax,i.total,s.credited,s.paid,i.total-s.paid-s.credited "
-            +"from Invoice i join Sale s on s.id=i.saleId where i.issuedAt>=:start and i.issuedAt<:end order by i.issuedAt desc,i.id desc",
+            """
+            select i.number,i.issuedAt,i.dueDate,i.customerId,i.subtotal,i.tax,i.total,sum(s.credited),sum(s.paid),
+                i.total-sum(s.paid)-sum(s.credited)
+            from Invoice i left join InvoiceLine l on l.invoiceId=i.id join Sale s on s.id=coalesce(l.saleId,i.saleId)
+            where i.issuedAt>=:start and i.issuedAt<:end and (l.saleId is not null or i.lineCount=1)
+            group by i.id,i.number,i.issuedAt,i.dueDate,i.customerId,i.subtotal,i.tax,i.total
+            order by i.issuedAt desc,i.id desc
+            """,
             "instant","Invoice|Issued at:instant|Due date:date|Customer ID:number|Original subtotal:currency|Original tax:currency|Original total:currency|Credits:currency|Paid:currency|Outstanding:currency|Overdue"),
         CUSTOMERS("Customer directory","Current customer directory. Contact details and notes are excluded.",
             "select c.id,c.name,c.company,c.segment,c.rating from Contact c where c.kind=:contactKind order by c.name asc,c.id asc",

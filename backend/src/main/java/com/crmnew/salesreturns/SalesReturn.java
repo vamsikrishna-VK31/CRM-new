@@ -18,6 +18,9 @@ public class SalesReturn {
     @Column(nullable=false, updatable=false, precision=19, scale=2) BigDecimal tax;
     @Column(nullable=false, updatable=false, precision=19, scale=2) BigDecimal total;
     @Column(name="product_cost", nullable=false, updatable=false, precision=19, scale=2) BigDecimal productCost;
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.ColumnDefault("'SELLABLE'")
+    @Column(nullable=false,updatable=false,length=20) SalesReturnService.Disposition disposition=SalesReturnService.Disposition.SELLABLE;
     @Column(nullable=false, updatable=false, length=500) String reason;
     @Column(name="recorded_at", nullable=false, updatable=false) Instant recordedAt;
     @Column(name="recorded_by", nullable=false, updatable=false, length=120) String recordedBy;

@@ -6,6 +6,7 @@ import { MatButtonModule } from '@angular/material/button';
 const roles = ['SUPER_ADMIN','BUSINESS_OWNER','MANAGER','SALES_EXECUTIVE','INVENTORY_MANAGER','ACCOUNTANT'] as const;
 type Role = typeof roles[number];
 interface Account { id: number; version: number; username: string; role: Role; enabled: boolean; }
+interface Restriction { role:Role; capability:string; version:number|null; restricted:boolean; }
 interface AuditEntry { id:number; actor:string; subject:string; action:string; detail:string; recordedAt:string; }
 interface AccountPage { content: Account[]; totalPages: number; }
 @Component({
@@ -35,6 +36,20 @@ interface AccountPage { content: Account[]; totalPages: number; }
         <div class="table-toolbar"><div><h2>Workspace accounts</h2><p class="hint">Changes to a role or sign-in status invalidate existing access tokens.</p></div><button mat-button (click)="load()" [disabled]="loading()">Refresh</button></div>
         @if(status()){<p role="status">{{status()}}</p>}
         @if(error()){<p class="error" role="alert">{{error()}}</p>}
+        @if(recoveryTarget();as target){
+          <section class="panel" aria-label="Password recovery code">
+            <h3>Recover access for {{target.username}}</h3>
+            @if(recoveryCode();as code){
+              <p>This one-time code expires at {{when(code.expiresAt)}}. Share it only with the verified account holder through a private channel. It does not remove two-factor protection.</p>
+              <output aria-label="Password recovery code">{{code.code}}</output>
+              <button mat-button type="button" (click)="clearRecovery()">Hide code</button>
+            }@else{
+              <p>Generate a code for the verified account holder. Any previous recovery code stops working.</p>
+              <button mat-flat-button type="button" [disabled]="saving()" (click)="issueRecovery(target)">Generate code</button>
+              <button mat-button type="button" [disabled]="saving()" (click)="clearRecovery()">Cancel</button>
+            }
+          </section>
+        }
         @if(loading()){<p role="status">Loading accounts…</p>}
         @else if(!accounts().length){<p class="empty">No additional accounts to show.</p>}
         @else{
@@ -45,7 +60,7 @@ interface AccountPage { content: Account[]; totalPages: number; }
                 <td><select class="role-editor" [attr.aria-label]="'Role for '+a.username" [(ngModel)]="a.role">
                   @for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</select></td>
                 <td><input type="checkbox" [attr.aria-label]="'Sign-in enabled for '+a.username" [(ngModel)]="a.enabled"></td>
-                <td><button mat-button [disabled]="saving()" (click)="save(a)">Save</button></td>
+                <td><button mat-button [disabled]="saving()" (click)="save(a)">Save</button><button mat-button [disabled]="saving()||!a.enabled" (click)="openRecovery(a)">Recover access</button></td>
               </tr>}
             </tbody>
           </table></div>
@@ -53,12 +68,28 @@ interface AccountPage { content: Account[]; totalPages: number; }
         <div class="pager"><button mat-button [disabled]="page()===0||loading()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="page()+1>=totalPages()||loading()" (click)="move(1)">Next</button></div>
       </article>
       <article class="panel">
+        <div class="table-toolbar"><div><h2>Limit sensitive actions</h2><p class="hint">Restrictions apply to the selected role. They cannot grant new permissions or remove administrator access.</p></div>
+        <button mat-button (click)="loadPermissions()">Refresh policies</button></div>
+        @if(permissionsError()){<p class="error" role="alert">{{permissionsError()}}</p>}
+        @if(permissionChange();as change){
+          <p>{{change.restricted?'Restore':'Block'}} {{human(change.capability)}} for {{label(change.role)}}?</p>
+          <button mat-flat-button [disabled]="saving()" (click)="savePermission(change)">Confirm restriction change</button>
+          <button mat-button [disabled]="saving()" (click)="permissionChange.set(null)">Cancel</button>
+        }
+        <div class="table-scroll"><table><thead><tr><th scope="col">Role</th><th scope="col">Action</th><th scope="col">Permission</th></tr></thead>
+        <tbody>@for (row of permissions();track row.role+row.capability){
+          <tr><td>{{label(row.role)}}</td><td>{{human(row.capability)}}</td><td>
+            <button mat-button type="button" [disabled]="saving()||!!permissionChange()" (click)="permissionChange.set(row)"
+              [attr.aria-label]="(row.restricted?'Restore ':'Block ')+human(row.capability)+' for '+label(row.role)">{{row.restricted?'Blocked':'Allowed'}}</button>
+          </td></tr>}</tbody></table></div>
+      </article>
+      <article class="panel">
         <div class="table-toolbar"><div><h2>Access audit log</h2><p class="hint">Latest account changes. Passwords are never shown or logged.</p></div><button mat-button (click)="loadAudit()">Refresh log</button></div>
         @if(auditError()){<p class="error" role="alert">{{auditError()}}</p>}
         @else if(!audit().length){<p class="empty">No account changes recorded.</p>}
         @else{<div class="table-scroll" tabindex="0" aria-label="Account activity"><table>
           <thead><tr><th scope="col">When</th><th scope="col">Actor</th><th scope="col">Account</th><th scope="col">Change</th></tr></thead>
-          <tbody>@for(event of audit();track event.id){<tr><td>{{when(event.recordedAt)}}</td><td>{{event.actor}}</td><td>{{event.subject}}</td><td>{{event.action==='ACCOUNT_CREATED'?'Account created':'Access changed'}} · {{event.detail}}</td></tr>}</tbody>
+          <tbody>@for(event of audit();track event.id){<tr><td>{{when(event.recordedAt)}}</td><td>{{event.actor}}</td><td>{{event.subject}}</td><td>{{event.action.toLowerCase().replaceAll('_',' ')}} · {{event.detail}}</td></tr>}</tbody>
         </table></div>}
       </article>
     </div>
@@ -71,17 +102,22 @@ export class AccountsComponent {
   readonly accounts=signal<Account[]>([]);
   readonly audit=signal<AuditEntry[]>([]);
   readonly auditError=signal('');
+  readonly permissions=signal<Restriction[]>([]);
+  readonly permissionsError=signal('');
+  readonly permissionChange=signal<Restriction|null>(null);
   readonly page=signal(0);
   readonly totalPages=signal(0);
   readonly loading=signal(false);
   readonly saving=signal(false);
   readonly error=signal('');
   readonly status=signal('');
+  readonly recoveryTarget=signal<Account|null>(null);
+  readonly recoveryCode=signal<{code:string;expiresAt:string}|null>(null);
   name='';
   password='';
   role:Role='SALES_EXECUTIVE';
 
-  constructor(){effect(()=>{if(this.token())untracked(()=>{this.load();this.loadAudit()});});}
+  constructor(){effect(()=>{if(this.token())untracked(()=>{this.load();this.loadAudit();this.loadPermissions()});});}
   label(role:Role):string {return role.toLowerCase().split('_').map(p=>p[0].toUpperCase()+p.slice(1)).join(' ');}
   private headers():HttpHeaders {return new HttpHeaders({Authorization:'Bearer '+this.token()});}
   load():void {
@@ -107,6 +143,33 @@ export class AccountsComponent {
     this.http.post<Account>('/api/admin/accounts',data,{headers:this.headers()}).subscribe({
       next:r=>{this.saving.set(false);this.name='';this.status.set('Created '+r.username+'.');this.page.set(0);this.load();this.loadAudit();},
       error:e=>{this.saving.set(false);this.error.set(e.status===409?'That username already exists.':'Could not create the account. Check the username and password requirements.');}
+    });
+  }
+  human(value:string){return value.toLowerCase().replaceAll('_',' ');}
+  loadPermissions(){
+    this.permissionsError.set('');
+    this.http.get<Restriction[]>('/api/admin/write-permissions',{headers:this.headers()}).subscribe({
+      next:r=>this.permissions.set(r),error:()=>this.permissionsError.set('Could not load permission policies.')
+    });
+  }
+  savePermission(change:Restriction){
+    if(this.saving())return;
+    this.saving.set(true);
+    this.http.put<Restriction>('/api/admin/write-permissions/'+change.role+'/'+change.capability,
+      {version:change.version,restricted:!change.restricted},{headers:this.headers()}).subscribe({
+        next:()=>{this.saving.set(false);this.permissionChange.set(null);this.loadPermissions();this.loadAudit();},
+        error:()=>{this.saving.set(false);this.permissionChange.set(null);this.permissionsError.set('Could not save the policy. Refresh to review the current version.');}
+    });
+  }
+  clearRecovery(){this.recoveryTarget.set(null);this.recoveryCode.set(null);}
+  openRecovery(a:Account){this.clearRecovery();this.recoveryTarget.set(a);}
+  issueRecovery(a:Account){
+    if(this.saving())return;
+    this.error.set('');this.saving.set(true);
+    this.http.post<{code:string;expiresAt:string}>('/api/admin/accounts/'+a.id+'/password-recovery',
+      {version:a.version},{headers:this.headers()}).subscribe({
+        next:r=>{this.saving.set(false);this.recoveryCode.set(r);this.loadAudit();},
+        error:()=>{this.saving.set(false);this.error.set('Could not issue a recovery code. Refresh this account before retrying.');}
     });
   }
   save(a:Account):void{

@@ -1,7 +1,7 @@
 <div class="tracking-layout">
   <article class="panel tracking-panel">
     <h2>Stock tracking and counts</h2>
-    <p>Identify stock by batch or unique serial, or correct the on-hand quantity for a non-tracked product.</p>
+    <p>Identify stock by batch or unique serial, or reconcile the physical count for a product or selected identity.</p>
     <label>Product <select name="trackingProduct" [(ngModel)]="productId" (ngModelChange)="chooseProduct($event)" [disabled]="busy()">
       <option [ngValue]="null">Choose a product</option>
       @for (p of products(); track p.id) { <option [ngValue]="p.id">{{p.name}} ({{p.sku}})</option> }
@@ -17,45 +17,17 @@
     @if (p.trackingMode === 'NONE') {
       <article class="panel tracking-panel">
         <h3>Enable batch or serial tracking</h3>
-        <p>This one-time choice requires zero on-hand stock in every warehouse. Existing items and movements are not relabeled. While enabled, ordinary sales, purchases, and returns do not accept this product.</p>
+        <p>This one-time choice requires zero on-hand stock in every warehouse. Existing items and movements are not relabeled. Tracked sales, receipts, and returns require exact original identities as applicable.</p>
         <label>Tracking method <select name="trackingMode" [(ngModel)]="mode">
           <option value="LOT">Lot or batch</option><option value="SERIAL">Serial number</option>
         </select></label>
         <button mat-stroked-button type="button" [disabled]="busy() || !p.active" (click)="enable(p)">Enable permanently</button>
       </article>
-      <article class="panel tracking-panel">
-        <h3>Physical stock count</h3>
-        <p>Check the current balance before entering a count. Confirmation adds only the difference and rejects a stale balance.</p>
-        <div class="tracking-row">
-          <label>Warehouse code<input name="countWarehouse" [(ngModel)]="warehouse" (ngModelChange)="expected.set(null)" maxlength="80"></label>
-          <button mat-stroked-button type="button" (click)="getBalance(p)" [disabled]="!warehouse.trim()">Check balance</button>
-        </div>
-        @if (expected(); as old) {
-          <form (ngSubmit)="saveCount(p)" #countForm="ngForm">
-            <p>System stock at {{old.warehouse}}: <strong>{{old.quantity | number}}</strong></p>
-            <div class="tracking-fields">
-              <label>Counted quantity<input name="counted" type="number" required min="0" step="1" [(ngModel)]="counted"></label>
-              <label>Count reference<input name="countReference" required maxlength="80" [(ngModel)]="countReference"></label>
-              <label>Reason<input name="countReason" required maxlength="500" [(ngModel)]="reason"></label>
-            </div>
-            <button mat-flat-button type="submit" [disabled]="busy() || countForm.invalid || !p.active">Confirm stock count</button>
-          </form>
-        }
-        <h4>Count history</h4>
-        @if (!counts().length) { <p>No counts recorded.</p> }
-        @else {
-          <div class="table-scroll" tabindex="0" role="region" aria-label="Stock count history">
-            <table aria-label="Stock count history"><thead><tr><th scope="col">Reference</th><th scope="col">Warehouse</th><th scope="col">System stock</th><th scope="col">Counted</th><th scope="col">Reason</th><th scope="col">Date</th></tr></thead>
-              <tbody>@for (row of counts(); track row.id) { <tr><td>{{row.reference}}</td><td>{{row.warehouse}}</td><td>{{row.expectedQuantity | number}}</td><td>{{row.countedQuantity | number}}</td><td>{{row.reason}}</td><td>{{row.recordedAt | date:'medium'}}</td></tr> }</tbody>
-            </table>
-          </div>
-          <div class="pager"><button type="button" mat-button [disabled]="countPage()===0" (click)="getCounts(countPage()-1)">Previous</button><span>Page {{countPage()+1}} of {{countPages()}}</span><button type="button" mat-button [disabled]="countPage()+1>=countPages()" (click)="getCounts(countPage()+1)">Next</button></div>
-        }
-      </article>
+      <ng-container *ngTemplateOutlet="countPanel; context: {$implicit: p}"></ng-container>
     } @else {
       <article class="panel tracking-panel">
         <h3>{{p.trackingMode === 'LOT' ? 'Registered lots' : 'Registered serial numbers'}}</h3>
-        <p>{{p.trackingMode === 'LOT' ? 'Lots can hold multiple units.' : 'A serial identifies one unit and cannot be in two warehouses at the same time.'}} Correct tracked balances using identified stock in or out, not bulk counts.</p>
+        <p>{{p.trackingMode === 'LOT' ? 'Lots can hold multiple units.' : 'A serial identifies one unit and cannot be in two warehouses at the same time.'}} Select an identity to view movements and reconcile its physical count.</p>
         <form (ngSubmit)="register(p)" #identityForm="ngForm">
           <div class="tracking-fields">
             <label>{{p.trackingMode === 'LOT' ? 'Lot code' : 'Serial number'}} <input name="identityCode" required maxlength="80" [(ngModel)]="code"></label>
@@ -75,6 +47,7 @@
       @if (identity(); as item) {
         <article class="panel tracking-panel">
           <h3>Inventory trace: {{item.code}}</h3>
+          <p>Expired lots can be removed but cannot be moved into sellable locations.</p>
           <form (ngSubmit)="move(p,item)" #moveFields="ngForm">
             <div class="tracking-fields">
               <label>Movement<select name="trackedOperation" [(ngModel)]="operation"><option value="IN">Stock in</option><option value="OUT">Stock out</option><option value="TRANSFER">Transfer</option></select></label>
@@ -95,7 +68,83 @@
             <div class="pager"><button type="button" mat-button [disabled]="tracePage()===0" (click)="getTrace(tracePage()-1)">Previous</button><span>Page {{tracePage()+1}} of {{tracePages()}}</span><button type="button" mat-button [disabled]="tracePage()+1>=tracePages()" (click)="getTrace(tracePage()+1)">Next</button></div>
           }
         </article>
+        <ng-container *ngTemplateOutlet="countPanel; context: {$implicit: p}"></ng-container>
       }
     }
+    <article class="panel tracking-panel">
+      <h3>Quarantined customer returns</h3>
+      <p>These units are not included in available stock. They cannot be sold or transferred as sellable stock.</p>
+      @if (!quarantine().length) { <p>No quarantined returns for this product.</p> }
+      @else {
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Quarantined customer returns">
+          <table><thead><tr><th scope="col">Return</th><th scope="col">Original warehouse</th><th scope="col">Identity</th><th scope="col">Quantity</th><th scope="col">Action</th></tr></thead>
+            <tbody>@for(row of quarantine();track row.id) {
+              <tr><td>#{{row.salesReturnId}}</td><td>{{row.warehouse}}</td><td>{{row.identityId===null?'Untracked':'#'+row.identityId}}</td><td>{{row.quantity | number}}</td>
+                <td><button mat-button type="button" [disabled]="busy()" (click)="prepareDisposal(row)">Record disposal</button></td></tr>
+            }</tbody>
+          </table>
+        </div>
+        @if(quarantinePages()>1) {
+          <div class="pager"><button type="button" mat-button [disabled]="quarantinePage()===0" (click)="getQuarantine(quarantinePage()-1)">Previous</button><span>Page {{quarantinePage()+1}} of {{quarantinePages()}}</span><button type="button" mat-button [disabled]="quarantinePage()+1>=quarantinePages()" (click)="getQuarantine(quarantinePage()+1)">Next</button></div>
+        }
+      }
+      @if(disposing(); as held) {
+        <form (ngSubmit)="recordDisposal()" #disposeForm="ngForm">
+          <h4>Record completed disposal · return #{{held.salesReturnId}}</h4>
+          <p>Use this after disposing of all {{held.quantity | number}} units in this custody record. It does not create a stock movement.</p>
+          <div class="tracking-fields">
+            <label>Disposal reference<input name="disposalReference" [(ngModel)]="disposalReference" maxlength="80" required></label>
+            <label>Reason<input name="disposalReason" [(ngModel)]="disposalReason" maxlength="500" required></label>
+          </div>
+          <label><input type="checkbox" name="disposalConfirmed" [(ngModel)]="disposalConfirmed" required> All these quarantined units have already been disposed of.</label>
+          <div class="form-actions"><button mat-button type="button" [disabled]="busy()" (click)="disposing.set(null)">Cancel</button>
+            <button mat-flat-button type="submit" [disabled]="busy() || disposeForm.invalid || !disposalConfirmed">Save disposal record</button>
+          </div>
+        </form>
+      }
+      @if(disposals().length) {
+        <details>
+          <summary>Quarantine disposal history</summary>
+          <ul>@for(row of disposals();track row.id){
+            <li>{{row.reference}} · Custody #{{row.custodyId}} · {{row.recordedAt | date:'medium'}} · {{row.recordedBy}} · {{row.reason}}</li>
+          }</ul>
+          @if(disposalPages()>1){
+            <div class="pager"><button type="button" mat-button [disabled]="disposalPage()===0" (click)="getDisposals(disposalPage()-1)">Previous</button><span>Page {{disposalPage()+1}} of {{disposalPages()}}</span><button type="button" mat-button [disabled]="disposalPage()+1>=disposalPages()" (click)="getDisposals(disposalPage()+1)">Next</button></div>
+          }
+        </details>
+      }
+    </article>
   }
 </div>
+
+<ng-template #countPanel let-p>
+      <article class="panel tracking-panel">
+        <h3>Physical stock count @if (identity(); as item) { · {{item.code}} }</h3>
+        <p>Check the current balance before entering a count. Count only sellable stock in this location. Exclude quarantined goods. Confirmation records the difference and rejects a stale review.</p>
+        <div class="tracking-row">
+          <label>Warehouse code<input name="countWarehouse" [(ngModel)]="warehouse" (ngModelChange)="expected.set(null)" maxlength="80"></label>
+          <button mat-stroked-button type="button" (click)="getBalance(p)" [disabled]="!warehouse.trim()">Check balance</button>
+        </div>
+        @if (expected(); as old) {
+          <form (ngSubmit)="saveCount(p)" #countForm="ngForm">
+            <p>System stock at {{old.warehouse}}: <strong>{{old.quantity | number}}</strong></p>
+            <div class="tracking-fields">
+              <label>Counted quantity<input name="counted" type="number" required min="0" [max]="p.trackingMode==='SERIAL'?1:9007199254740991" step="1" [(ngModel)]="counted"></label>
+              <label>Count reference<input name="countReference" required maxlength="80" [(ngModel)]="countReference"></label>
+              <label>Reason<input name="countReason" required maxlength="500" [(ngModel)]="reason"></label>
+            </div>
+            <button mat-flat-button type="submit" [disabled]="busy() || countForm.invalid || !p.active">Confirm stock count</button>
+          </form>
+        }
+        <h4>Count history</h4>
+        @if (!counts().length) { <p>No counts recorded.</p> }
+        @else {
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Stock count history">
+            <table aria-label="Stock count history"><thead><tr><th scope="col">Reference</th><th scope="col">Warehouse</th><th scope="col">System stock</th><th scope="col">Counted</th><th scope="col">Reason</th><th scope="col">Date</th></tr></thead>
+              <tbody>@for (row of counts(); track row.id) { <tr><td>{{row.reference}}</td><td>{{row.warehouse}}</td><td>{{row.expectedQuantity | number}}</td><td>{{row.countedQuantity | number}}</td><td>{{row.reason}}</td><td>{{row.recordedAt | date:'medium'}}</td></tr> }</tbody>
+            </table>
+          </div>
+          <div class="pager"><button type="button" mat-button [disabled]="countPage()===0" (click)="getCounts(countPage()-1)">Previous</button><span>Page {{countPage()+1}} of {{countPages()}}</span><button type="button" mat-button [disabled]="countPage()+1>=countPages()" (click)="getCounts(countPage()+1)">Next</button></div>
+        }
+      </article>
+</ng-template>

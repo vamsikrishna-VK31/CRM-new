@@ -2,7 +2,9 @@ package com.crmnew.pipeline;
 
 import com.crmnew.contacts.Contact;
 import com.crmnew.contacts.ContactRepository;
+import com.crmnew.staff.StaffOutcomeLedger;
 import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -29,6 +31,7 @@ class LeadBoard {
 
     private final EntityManager entityManager;
     private final ContactRepository contacts;
+    @Autowired(required=false) private StaffOutcomeLedger outcomeLedger;
 
     LeadBoard(EntityManager entityManager, ContactRepository contacts) {
         this.entityManager = entityManager;
@@ -63,13 +66,15 @@ class LeadBoard {
 
     @Transactional
     Card move(long id, Contact.Stage stage, long version) {
-        Contact contact = contacts.findByIdAndKind(id, Contact.Kind.LEAD)
+        Contact contact = contacts.lockByIdAndKind(id, Contact.Kind.LEAD)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (!Objects.equals(contact.version, version)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead has changed; refresh the board");
         }
+        Contact.Stage before=contact.stage;
         contact.stage = stage;
         entityManager.flush();
+        if(outcomeLedger!=null) outcomeLedger.recordLead(id,before,contact.stage);
         return Card.from(contact);
     }
 }

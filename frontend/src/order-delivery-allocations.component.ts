@@ -7,11 +7,11 @@ import {Subscription, forkJoin} from 'rxjs';
 
 type Mode='NONE'|'LOT'|'SERIAL';
 export type DeliveryAllocation={lineId:number;identityId:number;quantity:number};
-type Line={id:number;productId:number;productName:string;quantity:number;trackingMode?:Mode};
+export type AllocationLine={id:number;productId:number;productName:string;quantity:number;trackingMode?:Mode};
 type Option={identityId:number;code:string;availableQuantity:number;expiryDate:string|null};
 type Choices={content:Option[];totalPages:number};
 type Selection={key:number;identity:Option|null;quantity:number|null};
-type TrackedLine={line:Line;mode:Mode;rows:Selection[];options:Option[];page:number;lastPage:boolean;loading:boolean;error:boolean};
+type TrackedLine={line:AllocationLine;mode:Mode;rows:Selection[];options:Option[];page:number;lastPage:boolean;loading:boolean;error:boolean};
 
 @Component({
  selector:'crm-order-delivery-allocations',
@@ -31,14 +31,14 @@ type TrackedLine={line:Line;mode:Mode;rows:Selection[];options:Option[];page:num
  @for(group of groups();track group.line.id){
   <fieldset class="allocation-section">
    <legend>{{group.line.productName}} · {{group.mode==='LOT'?'Lot':'Serial'}}</legend>
-   <p>{{allocated(group)}} of {{group.line.quantity}} units selected. Only identities available in this order’s warehouse can be used.</p>
+   <p>{{allocated(group)}} of {{group.line.quantity}} units selected. Only identities available in the selected warehouse can be used.</p>
    @if(group.error){<p class="error" role="alert">Could not load identities. <button type="button" mat-button (click)="choices(group.line.id,group.page)">Retry</button></p>}
    @if(group.loading){<p role="status">Loading stock identities…</p>}
    @else if(!group.error&&!group.options.length){<p>No available identities on this page.</p>}
    @for(row of group.rows;track row.key){
     <div class="allocation-row">
      <label><span>{{group.mode==='LOT'?'Lot':'Serial'}} {{row.key}}</span>
-      <select [attr.aria-label]="group.line.productName+' identity '+row.key" [ngModel]="row.identity?.identityId??null" (ngModelChange)="select(group.line.id,row.key,$event)">
+      <select [attr.aria-label]="group.line.productName+' identity '+row.key" [ngModelOptions]="{standalone:true}" [ngModel]="row.identity?.identityId??null" (ngModelChange)="select(group.line.id,row.key,$event)">
        <option [ngValue]="null">Select an identity</option>
        @for(opt of visible(group,row);track opt.identityId){
         <option [ngValue]="opt.identityId">{{opt.code}} · {{opt.availableQuantity}} available@if(opt.expiryDate){ · {{opt.expiryDate}}}</option>
@@ -48,7 +48,7 @@ type TrackedLine={line:Line;mode:Mode;rows:Selection[];options:Option[];page:num
      <label>Units
       <input type="number" step="1" [attr.aria-label]="group.line.productName+' units '+row.key"
        [min]="1" [max]="Math.min(group.line.quantity,row.identity?.availableQuantity??group.line.quantity)" [readOnly]="group.mode==='SERIAL'"
-       [ngModel]="row.quantity" (ngModelChange)="quantity(group.line.id,row.key,$event)">
+       [ngModelOptions]="{standalone:true}" [ngModel]="row.quantity" (ngModelChange)="quantity(group.line.id,row.key,$event)">
      </label>
      <button type="button" mat-button (click)="remove(group.line.id,row.key)" [disabled]="group.rows.length<2">Remove</button>
     </div>
@@ -65,8 +65,9 @@ type TrackedLine={line:Line;mode:Mode;rows:Selection[];options:Option[];page:num
 })
 export class OrderDeliveryAllocationsComponent implements OnChanges {
  @Input({required:true}) token='';
- @Input({required:true}) orderId=0;
- @Input({required:true}) lines:Line[]=[];
+ @Input() orderId=0;
+ @Input() directWarehouse:string|null=null;
+ @Input({required:true}) lines:AllocationLine[]=[];
  @Output() checked=new EventEmitter<DeliveryAllocation[]|null>();
  private readonly http=inject(HttpClient);
  private readonly destroy=inject(DestroyRef);
@@ -112,9 +113,17 @@ export class OrderDeliveryAllocationsComponent implements OnChanges {
  choices(lineId:number,page:number){
   if(page<0)return;
   this.requests.get(lineId)?.unsubscribe();this.edit(lineId,g=>({...g,loading:true,error:false}));this.emit();
-  this.requests.set(lineId,this.http.get<Choices>('/api/orders/'+this.orderId+'/allocation-options/'+lineId,
-   {headers:this.auth(),params:{page,size:25}}).pipe(takeUntilDestroyed(this.destroy)).subscribe({
-    next:result=>{this.edit(lineId,g=>({...g,options:result.content,page,lastPage:page+1>=result.totalPages,loading:false,error:false}));this.emit();},
+  const group=this.groups().find(g=>g.line.id===lineId);
+  if(!group)return;
+  const direct=this.directWarehouse;
+  const endpoint=direct===null ? '/api/orders/'+this.orderId+'/allocation-options/'+lineId : '/api/sales/allocation-options/'+group.line.productId;
+  const params:Record<string,string|number>=direct===null ? {page,size:25} : {page,size:25,warehouse:direct};
+  this.requests.set(lineId,this.http.get<Choices|{options:Choices}>(endpoint,
+   {headers:this.auth(),params}).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+    next:reply=>{
+     const result='options' in reply?reply.options:reply;
+     this.edit(lineId,g=>({...g,options:result.content,page,lastPage:page+1>=result.totalPages,loading:false,error:false}));this.emit();
+    },
     error:()=>{this.edit(lineId,g=>({...g,options:[],loading:false,error:true}));this.emit();},
    }));
  }

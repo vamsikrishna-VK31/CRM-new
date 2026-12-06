@@ -14,21 +14,21 @@
       <table>
         <thead><tr><th scope="col">Credit</th><th scope="col">Sale / product</th><th scope="col">Warehouse</th><th scope="col" class="number">Qty</th>
           <th scope="col" class="number">Subtotal</th><th scope="col" class="number">Tax</th><th scope="col" class="number">Credit total</th>
-          <th scope="col">Recorded</th><th scope="col">Reason</th></tr></thead>
+          <th scope="col">Recorded</th><th scope="col">Disposition / reason</th></tr></thead>
         <tbody>@for (entry of returns(); track entry.id) {
           <tr><td><strong>{{ entry.creditNumber }}</strong><br><small>{{ entry.reference }}</small></td>
             <td>Sale #{{ entry.saleId }}<br><small>Product #{{ entry.productId }}</small>
               @if (entry.allocations.length) {
                 <details class="return-trace"><summary>Lot / serial trace ({{ entry.allocations.length }})</summary>
                   <ul>@for (item of entry.allocations; track item.sourceAllocationId) {
-                    <li>{{ item.code }} × {{ item.quantity }} · Out #{{ item.outboundMovementId }} → In #{{ item.inboundMovementId }}</li>
+                    <li>{{ item.code }} × {{ item.quantity }} · Out #{{ item.outboundMovementId }} @if (item.inboundMovementId!==null) { → In #{{ item.inboundMovementId }} } @else { · No restock }</li>
                   }</ul>
                 </details>
               }</td><td>{{ entry.warehouse }}</td>
             <td class="number">{{ entry.quantity }}</td><td class="number">{{ entry.subtotal | currency:'INR' }}</td>
             <td class="number">{{ entry.tax | currency:'INR' }}</td><td class="number"><strong>{{ entry.total | currency:'INR' }}</strong></td>
             <td>{{ entry.recordedAt | date:'mediumDate' }}<br><small>{{ entry.recordedBy }}</small></td>
-            <td class="return-reason">{{ entry.reason }}</td></tr>
+            <td class="return-reason"><strong>{{ dispositionLabels[entry.disposition] }}</strong><br>{{ entry.reason }}</td></tr>
         }</tbody>
       </table>
     </div>
@@ -47,7 +47,7 @@
     <section class="panel modal return-modal" role="dialog" aria-modal="true" aria-labelledby="return-title"
       cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()">
       <h2 id="return-title">Record a sales return</h2>
-      <p>Received goods go back into the original warehouse. The credit reduces only the uncollected balance and does not transfer money.</p>
+      <p>Choose what happened to the goods. The credit reduces only the uncollected balance and does not transfer money.</p>
       <form (ngSubmit)="post()" #returnForm="ngForm">
         <div class="fields">
           <label>Posted sale ID
@@ -60,6 +60,16 @@
         <datalist id="return-sales">@for (sale of sales(); track sale.id) { <option [value]="sale.id">{{ sale.reference }} · {{ sale.warehouse }}</option> }</datalist>
         @if (matchingSale(); as sale) {
           <div class="return-hint">Sale {{ sale.reference }} · {{ sale.quantity }} originally sold · {{ outstanding(sale) | currency:'INR' }} currently uncollected.</div>
+        }
+        <label>Stock disposition
+          <select name="disposition" [ngModel]="disposition" (ngModelChange)="changeDisposition($event)" [disabled]="saving()">
+            <option value="SELLABLE">Received in sellable condition</option>
+            <option value="QUARANTINED">Received and isolated in quarantine</option>
+            <option value="DISCARDED">Received and already disposed of</option>
+          </select>
+        </label>
+        @if (disposition!=='SELLABLE') {
+          <p class="return-hint">No units or inventory value will be restored to sellable stock.</p>
         }
         @if (loadingOptions()) { <p role="status">Checking original stock movements…</p> }
         @if (optionsError()) {
@@ -78,7 +88,7 @@
                   min="0" [max]="option.remainingQuantity" step="1">
               </label>
             } @empty {
-              <p>No original lot or serial allocations are eligible for restocking on this sale.</p>
+              <p>No unreturned original lots or serials are eligible for the selected disposition.</p>
             }
             @if (optionsPages() > 1 && saleId; as id) {
               <div class="pager">
@@ -97,7 +107,9 @@
         </label>
         <label>Return reason <textarea name="reason" [(ngModel)]="reason" maxlength="500" required></textarea></label>
         <label class="receipt-check"><input type="checkbox" name="confirmed" [(ngModel)]="confirmed" required>
-          <span>Goods were received and are suitable to put back into stock.</span>
+          @if (disposition==='SELLABLE') { <span>Goods were received and are suitable to put back into stock.</span> }
+          @else if (disposition==='QUARANTINED') { <span>Goods were received and physically isolated from sellable stock.</span> }
+          @else { <span>Goods were received and disposal has already been completed.</span> }
         </label>
         @if (formError()) { <p class="error alert" role="alert">{{ formError() }}</p> }
         <div class="form-actions"><button mat-button type="button" [disabled]="saving()" (click)="close()">Cancel</button>

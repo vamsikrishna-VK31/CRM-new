@@ -79,8 +79,12 @@ class Notifications {
             alerts.add(new Alert(key("task", r[0], r[3]), "OVERDUE_TASK", "warning",
                     "Overdue task: " + r[1], "This task is still open.", (LocalDate) r[2], false)));
         db.createQuery("""
-                select i.id,i.number,i.dueDate,i.total-s.paid-s.credited,s.version from Invoice i
-                join Sale s on s.id=i.saleId where i.dueDate<:today and i.total>s.paid+s.credited order by i.dueDate,i.id
+                select i.id,i.number,i.dueDate,i.total-sum(s.paid)-sum(s.credited),sum(coalesce(s.version,0)) from Invoice i
+                left join InvoiceLine l on l.invoiceId=i.id join Sale s on s.id=coalesce(l.saleId,i.saleId)
+                where i.dueDate<:today and (l.saleId is not null or i.lineCount=1)
+                group by i.id,i.number,i.dueDate,i.total
+                having i.total>sum(s.paid)+sum(s.credited)
+                order by i.dueDate,i.id
                 """, Object[].class).setParameter("today", today).setMaxResults(LIMIT).getResultList().forEach(r ->
             alerts.add(new Alert(key("invoice", r[0], r[4]), "OVERDUE_INVOICE", "warning",
                     "Overdue invoice " + r[1], "₹" + ((BigDecimal) r[3]).toPlainString() + " outstanding",

@@ -9,9 +9,11 @@ import com.crmnew.contacts.ContactRepository;
 import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleService;
 import com.crmnew.security.AccountRole;
+import com.crmnew.staff.StaffOutcomeLedger;
 import com.crmnew.tracking.StockTrackingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -39,17 +41,27 @@ public class SalesOrderService {
     public record ReviseRequest(@NotNull @PositiveOrZero Long version, @NotNull @Positive Long customerId,
                                 @NotBlank @Size(max=80) String warehouse,
                                 @NotEmpty @Size(max=30) List<@NotNull @Valid Items> lines) {}
-    public record ApprovalRequest(@NotNull @PositiveOrZero Long version,@PositiveOrZero Long policyVersion) {
-        public ApprovalRequest(Long version){this(version,null);}
+    public enum ApprovalStage { SINGLE, INITIAL, FINAL }
+    public record ApprovalRequest(@NotNull @PositiveOrZero Long version,@PositiveOrZero Long policyVersion,ApprovalStage stage) {
+        public ApprovalRequest(Long version){this(version,null,null);}
+        public ApprovalRequest(Long version,Long policyVersion){this(version,policyVersion,null);}
     }
     public record PolicyInput(@NotNull @PositiveOrZero Long version,
                               @DecimalMin("0.01") @Digits(integer=17,fraction=2) BigDecimal escalationThreshold,
-                              @NotNull Boolean separateDuties) {}
-    public record PolicyView(long version,String escalationThreshold,boolean separateDuties,Instant changedAt,String changedBy) {}
+                              @NotNull Boolean separateDuties,Boolean multiStage) {
+        public PolicyInput(Long version,BigDecimal escalationThreshold,Boolean separateDuties){
+            this(version,escalationThreshold,separateDuties,null);
+        }
+    }
+    public record PolicyView(long version,String escalationThreshold,boolean separateDuties,boolean multiStage,Instant changedAt,String changedBy) {}
+    public record InitialEvidence(long quoteVersion,int revisionNumber,BigDecimal reviewedTotal,long policyVersion,
+                                  BigDecimal escalationThreshold,boolean separateDuties,Instant reviewedAt,String reviewedBy,
+                                  AccountRole reviewerRole) {}
     public record ApprovalEvidence(long quoteVersion,int revisionNumber,BigDecimal approvedTotal,long policyVersion,
                             BigDecimal escalationThreshold,boolean separateDuties,Instant approvedAt,String approvedBy,
-                            AccountRole approverRole) {}
-    public record Review(long policyVersion,boolean permitted,String reason,ApprovalEvidence evidence) {}
+                            AccountRole approverRole,InitialEvidence initialReview) {}
+    public record Review(long policyVersion,boolean permitted,String reason,ApprovalEvidence evidence,ApprovalStage nextStage,
+                         InitialEvidence initialReview) {}
     public record OrderSummary(long id, Long version, int revisionNumber, String reference, long customerId, String warehouse, State state,
                                BigDecimal subtotal, BigDecimal tax, BigDecimal total, Instant createdAt, Instant updatedAt) {}
     public record LineView(long id, int lineNumber, long productId, String sku, String productName, long quantity,
@@ -95,6 +107,8 @@ public class SalesOrderService {
     private final SalesShipmentLines shippedLines;
     private final QuoteApprovalPolicies policies;
     private final QuoteApprovals approvals;
+    private final QuoteInitialApprovals initialApprovals;
+    private final ObjectProvider<StaffOutcomeLedger> staffOutcomes;
     private final OrderRemainderCloses closures;
     private final OrderRemainderCloseLines closedLines;
 
@@ -102,7 +116,8 @@ public class SalesOrderService {
                              ProductRepository products, SaleService sales, QuoteRevisionRepository revisions, ObjectMapper mapper,
                              StockTrackingService tracking, SalesOrderStockAllocationRepository stockAllocations,
                              SalesShipments shipments, SalesShipmentLines shippedLines, QuoteApprovalPolicies policies, QuoteApprovals approvals,
-                             OrderRemainderCloses closures, OrderRemainderCloseLines closedLines) {
+                             OrderRemainderCloses closures, OrderRemainderCloseLines closedLines, QuoteInitialApprovals initialApprovals,
+                             ObjectProvider<StaffOutcomeLedger> staffOutcomes) {
         this.orders = orders;
         this.lines = lines;
         this.contacts = contacts;
@@ -113,8 +128,8 @@ public class SalesOrderService {
         this.tracking=tracking;
         this.stockAllocations=stockAllocations;
         this.shipments=shipments; this.shippedLines=shippedLines;
-        this.policies=policies; this.approvals=approvals;
-        this.closures=closures; this.closedLines=closedLines;
+        this.policies=policies; this.approvals=approvals; this.initialApprovals=initialApprovals;
+        this.closures=closures; this.closedLines=closedLines; this.staffOutcomes=staffOutcomes;
     }
 
     @Transactional(readOnly = true)
@@ -178,12 +193,28 @@ public class SalesOrderService {
         var policy=policies.readCurrentLocked().orElseGet(this::defaultPolicy);
         if(request.policyVersion()!=null&&!request.policyVersion().equals(policy.version))
             throw fail(CONFLICT,"Approval rules changed. Reopen the quotation to review the current rules.");
-        String restriction=approvalRestriction(order,policy,actor,role);
+        var initial=currentInitialReview(order,policy);
+        var stage=nextApprovalStage(order,policy,initial);
+        if(stage!=ApprovalStage.SINGLE && (request.stage()==null || request.policyVersion()==null))
+            throw fail(CONFLICT,"This quotation requires two distinct reviewers. Reopen it and confirm the indicated approval stage.");
+        if(request.stage()!=null && request.stage()!=stage)
+            throw fail(CONFLICT,"The approval stage changed. Reopen the quotation before approving.");
+        String restriction=approvalRestriction(order,policy,actor,role,stage,initial);
         if(restriction!=null)throw fail(FORBIDDEN,restriction);
         var orderLines=lines.findByOrderIdOrderByLineNumberAsc(id);
         if(orderLines.isEmpty())throw fail(CONFLICT,"The original quotation lines are unavailable.");
         ensureSnapshot(order,orderLines);
+        if(stage==ApprovalStage.INITIAL){
+            var recorded=new QuoteInitialApproval();
+            recorded.orderId=id; recorded.quoteVersion=order.version; recorded.revisionNumber=order.revisionNumber;
+            recorded.reviewedTotal=order.total; recorded.policyVersion=policy.version;
+            recorded.escalationThreshold=policy.escalationThreshold; recorded.separateDuties=policy.separateDuties;
+            recorded.reviewedAt=instant(); recorded.reviewedBy=actor; recorded.reviewerRole=role;
+            initialApprovals.saveAndFlush(recorded);
+            return toDetail(order,orderLines);
+        }
         var evidence=new QuoteApproval();
+        evidence.initialApprovalId=initial==null?null:initial.id;
         evidence.orderId=id; evidence.quoteVersion=order.version; evidence.revisionNumber=order.revisionNumber;
         evidence.approvedTotal=order.total; evidence.policyVersion=policy.version; evidence.escalationThreshold=policy.escalationThreshold;
         evidence.separateDuties=policy.separateDuties; evidence.approvedAt=instant(); evidence.approvedBy=actor; evidence.approverRole=role;
@@ -210,30 +241,64 @@ public class SalesOrderService {
         var policy=policies.lockCurrent().orElseGet(this::defaultPolicy);
         if(!input.version().equals(policy.version))throw fail(CONFLICT,"Approval rules changed. Reload them before saving.");
         BigDecimal normalized=threshold==null?null:threshold.setScale(2,RoundingMode.UNNECESSARY);
-        if(Objects.equals(normalized,policy.escalationThreshold)&&policy.separateDuties==input.separateDuties())return policyView(policy);
+        boolean multiStage=input.multiStage()==null?policy.multiStage:input.multiStage();
+        if(multiStage && normalized==null)
+            throw fail(BAD_REQUEST,"Set an owner approval threshold before enabling two-stage approval.");
+        if(Objects.equals(normalized,policy.escalationThreshold)&&policy.separateDuties==input.separateDuties()
+                &&policy.multiStage==multiStage)return policyView(policy);
+        policy.multiStage=multiStage;
         policy.version=Math.incrementExact(policy.version);
         policy.escalationThreshold=normalized;policy.separateDuties=input.separateDuties();
         policy.changedAt=instant();policy.changedBy=actor;
         return policyView(policies.saveAndFlush(policy));
     }
 
-    @Transactional(readOnly=true)
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Review approvalReview(long id,String actor,AccountRole role){
         var order=orders.findById(id).orElseThrow(()->fail(NOT_FOUND,"Order not found."));
         var policy=policies.findById(1L).orElseGet(this::defaultPolicy);
-        var evidence=approvals.findByOrderId(id).map(a->new ApprovalEvidence(a.quoteVersion,a.revisionNumber,
-                a.approvedTotal,a.policyVersion,a.escalationThreshold,a.separateDuties,a.approvedAt,a.approvedBy,a.approverRole)).orElse(null);
-        String reason=order.state==State.QUOTATION?approvalRestriction(order,policy,actor,role):"This quotation is no longer pending approval.";
-        return new Review(policy.version,reason==null,reason,evidence);
+        if(order.state!=State.QUOTATION){
+            var evidence=approvals.findByOrderId(id).map(a->new ApprovalEvidence(a.quoteVersion,a.revisionNumber,
+                    a.approvedTotal,a.policyVersion,a.escalationThreshold,a.separateDuties,a.approvedAt,a.approvedBy,a.approverRole,
+                    a.initialApprovalId==null?null:initialApprovals.findById(a.initialApprovalId).map(this::initialEvidence)
+                            .orElseThrow(()->new IllegalStateException("Linked initial review is missing")))).orElse(null);
+            return new Review(policy.version,false,"This quotation is no longer pending approval.",evidence,null,null);
+        }
+        var initial=currentInitialReview(order,policy);
+        var stage=nextApprovalStage(order,policy,initial);
+        String reason=approvalRestriction(order,policy,actor,role,stage,initial);
+        return new Review(policy.version,reason==null,reason,null,stage,initial==null?null:initialEvidence(initial));
     }
 
-    private String approvalRestriction(SalesOrder order,QuoteApprovalPolicy policy,String actor,AccountRole role){
+    private InitialEvidence initialEvidence(QuoteInitialApproval a){
+        return new InitialEvidence(a.quoteVersion,a.revisionNumber,a.reviewedTotal,a.policyVersion,a.escalationThreshold,
+                a.separateDuties,a.reviewedAt,a.reviewedBy,a.reviewerRole);
+    }
+
+    private boolean escalated(SalesOrder order,QuoteApprovalPolicy policy){
+        return policy.escalationThreshold!=null&&order.total.compareTo(policy.escalationThreshold)>=0;
+    }
+
+    private QuoteInitialApproval currentInitialReview(SalesOrder order,QuoteApprovalPolicy policy){
+        return policy.multiStage&&escalated(order,policy)
+                ?initialApprovals.findByOrderIdAndQuoteVersionAndPolicyVersion(order.id,order.version,policy.version).orElse(null):null;
+    }
+
+    private ApprovalStage nextApprovalStage(SalesOrder order,QuoteApprovalPolicy policy,QuoteInitialApproval initial){
+        if(!policy.multiStage||!escalated(order,policy))return ApprovalStage.SINGLE;
+        return initial==null?ApprovalStage.INITIAL:ApprovalStage.FINAL;
+    }
+
+    private String approvalRestriction(SalesOrder order,QuoteApprovalPolicy policy,String actor,AccountRole role,
+                                       ApprovalStage stage,QuoteInitialApproval initial){
         if(!seniorApprover(role)&&role!=AccountRole.MANAGER)return "Only designated approval roles can approve quotations.";
         if(policy.separateDuties && (actor.equalsIgnoreCase(order.createdBy)||actor.equalsIgnoreCase(order.updatedBy)
                 ||revisions.existsByOrderIdAndRecordedByIgnoreCase(order.id,actor)))
             return "A different reviewer must approve this quotation. You created or revised it.";
-        if(policy.escalationThreshold!=null && order.total.compareTo(policy.escalationThreshold)>=0 && !seniorApprover(role))
+        if(stage!=ApprovalStage.INITIAL && escalated(order,policy) && !seniorApprover(role))
             return "This quotation total requires approval by a business owner or super admin.";
+        if(stage==ApprovalStage.FINAL && actor.equalsIgnoreCase(initial.reviewedBy))
+            return "A different business owner or super admin must perform the final approval.";
         return null;
     }
 
@@ -246,7 +311,7 @@ public class SalesOrderService {
     }
     private PolicyView policyView(QuoteApprovalPolicy policy){
         return new PolicyView(policy.version,policy.escalationThreshold==null?null:policy.escalationThreshold.toPlainString(),
-                policy.separateDuties,policy.changedAt,policy.changedBy);
+                policy.separateDuties,policy.multiStage,policy.changedAt,policy.changedBy);
     }
 
     @Transactional(readOnly=true)
@@ -430,6 +495,7 @@ public class SalesOrderService {
         closedLines.saveAllAndFlush(records);
         order.state=State.SHORT_CLOSED; order.updatedAt=closure.closedAt; order.updatedBy=actor;
         orders.saveAndFlush(order);
+        recordStaffOutcome(order);
         return toDetail(order,orderLines);
     }
 
@@ -485,6 +551,7 @@ public class SalesOrderService {
                 ?State.DELIVERED:State.PARTIAL;
         order.updatedAt=shipment.recordedAt; order.updatedBy=actor;
         orders.saveAndFlush(order);
+        recordStaffOutcome(order);
         return shipmentView(shipment,records);
     }
 
@@ -565,7 +632,13 @@ public class SalesOrderService {
         order.updatedAt = Instant.now();
         order.updatedBy = actor;
         orders.saveAndFlush(order);
+        recordStaffOutcome(order);
         return toDetail(order, orderLines);
+    }
+
+    private void recordStaffOutcome(SalesOrder order){
+        if(order.state==State.DELIVERED||order.state==State.SHORT_CLOSED||order.state==State.CANCELLED)
+            staffOutcomes.ifAvailable(ledger->ledger.recordOrder(order.id,order.state,order.updatedAt));
     }
 
     private void deliver(SalesOrder order, List<SalesOrderLine> orderLines,List<AllocationInput> selections,String actor) {

@@ -34,6 +34,7 @@ interface StockTraceRepository extends JpaRepository<StockTrace, Long> {
         @Param("today") LocalDate today,Pageable pageable);
 
     java.util.Optional<StockTrace> findFirstByIdentityIdOrderByIdDesc(long identityId);
+    java.util.Optional<StockTrace> findFirstByIdentityIdAndWarehouseOrderByIdDesc(long identityId,String warehouse);
     boolean existsByIdentityIdAndReference(long identityId, String reference);
     @Query("select coalesce(sum(t.quantity),0) from StockTrace t where t.identityId=:identity and t.warehouse=:warehouse")
     long balance(@Param("identity") long identity, @Param("warehouse") String warehouse);
@@ -48,5 +49,27 @@ interface StockTraceRepository extends JpaRepository<StockTrace, Long> {
 
 interface StockCountRepository extends JpaRepository<StockCount, Long> {
     Optional<StockCount> findByReference(String reference);
-    Page<StockCount> findByProductId(long productId, Pageable page);
+    Page<StockCount> findByProductIdAndIdentityIdIsNull(long productId, Pageable page);
+    Page<StockCount> findByIdentityId(long identityId,Pageable page);
+}
+
+interface ReturnCustodyRepository extends JpaRepository<ReturnCustody,Long> {
+    boolean existsByIdentityId(long identityId);
+    @Query("""
+        select c from ReturnCustody c where c.productId=:product and c.disposition=:disposition
+        and not exists (select d.id from ReturnCustodyDisposal d where d.custodyId=c.id)
+        """)
+    Page<ReturnCustody> active(@Param("product") long productId,@Param("disposition") StockTrackingService.Custody disposition,Pageable pageable);
+}
+
+interface DirectSaleAllocationRepository extends JpaRepository<DirectSaleAllocation,Long> {}
+
+
+interface ReturnCustodyDisposalRepository extends JpaRepository<ReturnCustodyDisposal,Long> {
+    Optional<ReturnCustodyDisposal> findByCustodyId(long custodyId);
+    @Query("""
+        select d from ReturnCustodyDisposal d join ReturnCustody c on c.id=d.custodyId
+        where c.productId=:product
+        """)
+    Page<ReturnCustodyDisposal> history(@Param("product") long product,Pageable pageable);
 }

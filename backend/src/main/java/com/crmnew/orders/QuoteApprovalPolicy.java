@@ -11,6 +11,7 @@ class QuoteApprovalPolicy {
     @Column(nullable=false) long version;
     @Column(precision=19,scale=2) BigDecimal escalationThreshold;
     @Column(nullable=false) boolean separateDuties;
+    @Column(nullable=false) boolean multiStage;
     Instant changedAt;
     @Column(length=120) String changedBy;
 }
