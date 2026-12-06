@@ -85,6 +85,50 @@ class RelationshipIntegrationTest {
             .andExpect(status().isNotFound());
     }
 
+    @Test
+    void priceAuditTracksOnlyPriceCostAndTaxWithVersionAndPreservesPostedAmounts() throws Exception {
+        String bearer=login();
+        long customer=postRecord(bearer,"/api/customers",Map.of("name","Pricing fixture"),201).get("id").asLong();
+        var base=new java.util.HashMap<String,Object>(Map.of("sku","AUDIT-PRICE","name","Pricing item",
+            "unitPrice",100,"unitCost",60,"taxRate",0,"reorderLevel",0,"active",true));
+        var product=postRecord(bearer,"/api/products",base,201);
+        long productId=product.get("id").asLong();
+        base.put("version",product.get("version").asLong());
+        postRecord(bearer,"/api/inventory/movements",Map.of("productId",productId,"warehouse","MAIN",
+            "quantity",3,"reference","PRICE-AUDIT-STOCK","direction","IN"),201);
+        var sale=postRecord(bearer,"/api/sales",Map.of("customerId",customer,"productId",productId,"warehouse","MAIN",
+            "quantity",1,"reference","PRICE-AUDIT-OLD"),201);
+        assertEquals(100,sale.get("total").asInt());
+        String endpoint="/api/products/"+productId;
+        base.put("unitPrice",125);base.put("unitCost",65);base.put("taxRate",5);
+        var changed=mvc.perform(put(endpoint).header("Authorization",bearer).contentType(MediaType.APPLICATION_JSON)
+             .content(json.writeValueAsBytes(base))).andExpect(status().isOk()).andReturn().getResponse();
+        // Retry using the old product version: it must not create a second history row.
+        mvc.perform(put(endpoint).header("Authorization",bearer).contentType(MediaType.APPLICATION_JSON)
+             .content(json.writeValueAsBytes(base))).andExpect(status().isConflict());
+        base.put("version",json.readTree(changed.getContentAsByteArray()).get("version").asLong());
+        base.put("name","Renamed pricing item");
+        mvc.perform(put(endpoint).header("Authorization",bearer).contentType(MediaType.APPLICATION_JSON)
+             .content(json.writeValueAsBytes(base))).andExpect(status().isOk());
+        mvc.perform(get(endpoint+"/price-history")).andExpect(status().isUnauthorized());
+        mvc.perform(get(endpoint+"/price-history").header("Authorization",bearer)).andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control",org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(jsonPath("$.totalElements").value(1))
+            .andExpect(jsonPath("$.content[0].previousPrice").value(100))
+            .andExpect(jsonPath("$.content[0].newPrice").value(125))
+            .andExpect(jsonPath("$.content[0].previousCost").value(60))
+            .andExpect(jsonPath("$.content[0].newCost").value(65))
+            .andExpect(jsonPath("$.content[0].previousTax").value(0))
+            .andExpect(jsonPath("$.content[0].newTax").value(5))
+            .andExpect(jsonPath("$.content[0].productVersion").value(((Long)base.get("version")).intValue()))
+            .andExpect(jsonPath("$.content[0].recordedBy").value("admin"));
+        var next=postRecord(bearer,"/api/sales",Map.of("customerId",customer,"productId",productId,"warehouse","MAIN",
+            "quantity",1,"reference","PRICE-AUDIT-NEW"),201);
+        assertEquals(new java.math.BigDecimal("131.25"),next.get("total").decimalValue());
+        var originalInvoice=postRecord(bearer,"/api/invoices",Map.of("saleId",sale.get("id").asLong()),201);
+        assertEquals(100,originalInvoice.get("total").asInt());
+    }
+
     private String login() throws Exception {
         var result=mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
             .content(json.writeValueAsString(Map.of("username","admin","password","RelationshipIntegrationPassword"))))

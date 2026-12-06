@@ -1,5 +1,10 @@
 package com.crmnew.invoices;
 
+import com.crmnew.catalog.Product;
+import com.crmnew.catalog.ProductRepository;
+import com.crmnew.contacts.Contact;
+import com.crmnew.contacts.ContactRepository;
+import org.springframework.beans.factory.annotation.Value;
 import com.crmnew.sales.Sale;
 import com.crmnew.sales.SaleRepository;
 import jakarta.validation.constraints.NotNull;
@@ -25,23 +30,39 @@ public class InvoiceService {
     private final InvoiceRepository invoices;
     private final SaleRepository sales;
     private final InvoiceLineRepository lines;
+    private final ProductRepository products;
+    private final ContactRepository contacts;
+    private final String sellerName;
+    private final String sellerAddress;
+
 
     public record IssueRequest(@NotNull @Positive Long saleId, LocalDate dueDate) {}
     public record ConsolidatedRequest(@NotNull @Size(min=2,max=30) List<@NotNull @Positive Long> saleIds, LocalDate dueDate) {}
     public enum Status { OPEN, PART_PAID, PAID, CREDITED }
     public record InvoiceItem(long saleId,String saleReference,long productId,long quantity,
-                              BigDecimal subtotal,BigDecimal tax,BigDecimal total,BigDecimal outstanding) {}
+                              BigDecimal subtotal,BigDecimal tax,BigDecimal total,BigDecimal outstanding,
+                              String itemName,String itemSku,BigDecimal unitPrice,BigDecimal lineDiscount) {}
     public record InvoiceView(long id, String number, long saleId, String saleReference, long customerId,
                               LocalDate issuedDate, LocalDate dueDate, BigDecimal subtotal, BigDecimal tax,
                               BigDecimal total, BigDecimal paid, BigDecimal credited, BigDecimal outstanding, Status status,
-                              boolean overdue,List<InvoiceItem> lines) {}
+                              boolean overdue,List<InvoiceItem> lines,String buyerName) {}
+    public record InvoiceDocument(InvoiceView invoice,String sellerName,String sellerAddress,
+                                  String buyerAddress,boolean detailsCaptured) {}
     public record InvoicePage(List<InvoiceView> content, int number, int size, long totalElements, int totalPages) {}
 
-    public InvoiceService(InvoiceRepository invoices, SaleRepository sales, InvoiceLineRepository lines) {
+    public InvoiceService(InvoiceRepository invoices, SaleRepository sales, InvoiceLineRepository lines,
+                          ProductRepository products,ContactRepository contacts,
+                          @Value("${crm.billing.seller-name:${CRM_BILLING_SELLER_NAME:}}") String name,
+                          @Value("${crm.billing.seller-address:${CRM_BILLING_SELLER_ADDRESS:}}") String address) {
         this.invoices = invoices;
         this.sales = sales;
         this.lines = lines;
+        this.products = products;
+        this.contacts = contacts;
+        this.sellerName = normalized(name,180);
+        this.sellerAddress = sellerName==null?null:normalized(address,255);
     }
+
 
     @Transactional
     public InvoiceView issue(IssueRequest request, String actor) {
@@ -79,9 +100,39 @@ public class InvoiceService {
         invoice.subtotal=sumMoney(ordered.stream().map(s->s.subtotal).toList());
         invoice.tax=sumMoney(ordered.stream().map(s->s.tax).toList());
         invoice.total=sumMoney(ordered.stream().map(s->s.total).toList());
+        invoice.documentDetailsCaptured=true;
+        invoice.sellerName=sellerName;
+        invoice.sellerAddress=sellerAddress;
+        contacts.findByIdAndKind(first.customerId,Contact.Kind.CUSTOMER).ifPresent(contact->{
+            invoice.buyerName=normalized(contact.company,180);
+            if(invoice.buyerName==null)invoice.buyerName=normalized(contact.name,180);
+            invoice.buyerAddress=normalized(contact.address,255);
+        });
+        var byProduct=products.findAllById(ordered.stream().map(sale->sale.productId).distinct().toList())
+            .stream().collect(Collectors.toMap(p->p.id,Function.identity()));
         invoices.saveAndFlush(invoice);
-        var items=lines.saveAllAndFlush(ordered.stream().map(s->new InvoiceLine(invoice.id,s)).toList());
+        var items=lines.saveAllAndFlush(ordered.stream().map(sale->{
+            var line=new InvoiceLine(invoice.id,sale);
+            Product product=byProduct.get(sale.productId);
+            if(product!=null){
+                line.itemName=normalized(product.name,180);
+                line.itemSku=normalized(product.sku,80);
+            }
+            line.billedUnitPrice=sale.unitPrice;
+            line.billedDiscount=sale.discount;
+            return line;
+        }).toList());
         return view(invoice,items,ordered.stream().collect(Collectors.toMap(s->s.id,Function.identity())),today);
+    }
+
+    private static String normalized(String value,int limit) {
+        if(value==null)return null;
+        String clean=value.replaceAll("[\\p{Cntrl}\\p{Z}]+"," ").strip();
+        if(clean.isEmpty())return null;
+        if(clean.length()<=limit)return clean;
+        int end=limit;
+        if(Character.isHighSurrogate(clean.charAt(end-1)))end--;
+        return clean.substring(0,end);
     }
 
     private static BigDecimal sumMoney(List<BigDecimal> amounts){
@@ -95,6 +146,13 @@ public class InvoiceService {
     public InvoiceView get(long id) {
         var invoice=invoices.findById(id).orElseThrow(()->failure(HttpStatus.NOT_FOUND,"Invoice not found."));
         return views(List.of(invoice)).getFirst();
+    }
+
+    @Transactional(readOnly = true,isolation=Isolation.REPEATABLE_READ)
+    public InvoiceDocument document(long id) {
+        var invoice=invoices.findById(id).orElseThrow(()->failure(HttpStatus.NOT_FOUND,"Invoice not found."));
+        return new InvoiceDocument(views(List.of(invoice)).getFirst(),invoice.sellerName,invoice.sellerAddress,
+            invoice.buyerAddress,invoice.documentDetailsCaptured);
     }
 
     @Transactional(readOnly = true,isolation=Isolation.REPEATABLE_READ)
@@ -141,8 +199,9 @@ public class InvoiceService {
                 items.stream().map(l->{
                     var sale=sales.get(l.saleId);
                     return new InvoiceItem(l.saleId,l.saleReference,l.productId,l.quantity,l.subtotal,l.tax,l.total,
-                            l.total.subtract(sale.paid).subtract(sale.credited));
-                }).toList());
+                            l.total.subtract(sale.paid).subtract(sale.credited),
+                            l.itemName,l.itemSku,l.billedUnitPrice,l.billedDiscount);
+                }).toList(),invoice.buyerName);
     }
 
     private static ResponseStatusException failure(HttpStatus status,String message){

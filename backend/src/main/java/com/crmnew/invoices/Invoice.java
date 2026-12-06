@@ -42,6 +42,13 @@ public class Invoice {
     @Column(nullable = false, precision = 19, scale = 2, updatable = false)
     BigDecimal total;
 
+    @Column(length=180, updatable=false) String sellerName;
+    @Column(length=255, updatable=false) String sellerAddress;
+    @Column(length=180, updatable=false) String buyerName;
+    @Column(length=255, updatable=false) String buyerAddress;
+    @org.hibernate.annotations.ColumnDefault("false")
+    @Column(nullable=false, updatable=false) boolean documentDetailsCaptured;
+
     protected Invoice() {}
 
     Invoice(Sale sale, LocalDate issuedDate, LocalDate dueDate, Instant issuedAt, String actor) {

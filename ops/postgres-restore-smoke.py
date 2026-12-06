@@ -10,13 +10,13 @@ from datetime import datetime, timezone, timedelta
 def run(mode, port):
     token = None
 
-    def request(path, payload=None, status=200):
+    def request(path, payload=None, status=200, method=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
         try:
-            conn.request("POST" if payload is not None else "GET", "/api" + path,
+            conn.request(method or ("POST" if payload is not None else "GET"), "/api" + path,
                          body=json.dumps(payload) if payload is not None else None, headers=headers)
             response = conn.getresponse()
             body = response.read()
@@ -39,6 +39,9 @@ def run(mode, port):
         request("/invoices", {"saleId": sale}, 201)
         request(f"/sales/{sale}/payments", {"reference": "RESTORE-PAY", "amount": 40,
                 "method": "CASH"}, 201)
+        catalog = request(f"/products/{product}")
+        request(f"/products/{product}", {"sku":catalog["sku"], "name":catalog["name"], "unitPrice":120,
+            "unitCost":50, "taxRate":0, "reorderLevel":1, "active":True,"version":catalog["version"]}, method="PUT")
         request("/admin/notification-sandbox", {"requestId": "8af527d3-dfe8-4278-956a-c5567d481fbd",
                 "channel": "SMS", "scenario": "SUPPRESS"})
         request("/admin/payment-sandbox", {"requestId": "68db5489-b395-4f15-a7a2-0c1b96b79161",
@@ -49,7 +52,15 @@ def run(mode, port):
         assert len(rows) == 1, "Expected one restored invoice"
         # The invoice report schema places the paid and outstanding amounts after credits.
         assert Decimal(str(rows[0][8])) == 40 and Decimal(str(rows[0][9])) == 60, "Restored invoice amounts differ"
+        stored = request("/invoices")["content"][0]
+        assert stored["buyerName"] == "Synthetic Restore Buyer"
+        assert stored["lines"][0]["itemName"] == "Synthetic Restore Item"
+        assert stored["lines"][0]["unitPrice"] == 100
         assert request("/products/lookup?code=RESTORE-1"), "Expected the restored product"
+        catalog = request("/products")["content"][0]
+        prices = request(f"/products/{catalog['id']}/price-history")["content"]
+        assert len(prices) == 1 and prices[0]["previousPrice"] == 100 and prices[0]["newPrice"] == 120
+
         payment = request("/payments")["content"][0]
         day = datetime.fromisoformat(payment["recordedAt"]).astimezone(timezone(timedelta(hours=5, minutes=30))).date()
         cash = request(f"/reports/cash-receipts?from={day}&to={day}")["cashSummary"]

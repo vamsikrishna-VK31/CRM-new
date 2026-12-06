@@ -10,10 +10,10 @@ import { CustomerRefundsComponent } from './customer-refunds.component';
 
 type InvoiceStatus = 'OPEN' | 'PART_PAID' | 'PAID' | 'CREDITED';
 type Invoice = {
-  id: number; number: string; saleId: number; saleReference: string; customerId: number;
+  id: number; number: string; saleId: number; saleReference: string; customerId: number; buyerName?: string | null;
   issuedDate: string; dueDate: string; subtotal: number; tax: number; total: number;
   paid: number; credited: number; outstanding: number; status: InvoiceStatus; overdue: boolean;
-  lines: {saleId:number; saleReference:string; productId:number; quantity:number; total:number; outstanding:number}[];
+  lines: {saleId:number; saleReference:string; productId:number; quantity:number; total:number; outstanding:number; itemName?:string|null; itemSku?:string|null}[];
 };
 type Page<T> = { content: T[]; totalElements: number; totalPages: number };
 type SaleChoice = { id: number; reference: string; total: number; paid: number };

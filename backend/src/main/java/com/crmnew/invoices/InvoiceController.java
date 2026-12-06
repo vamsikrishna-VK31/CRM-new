@@ -33,12 +33,12 @@ public class InvoiceController {
 
     @GetMapping(value = "/{id}/pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> download(@PathVariable long id) {
-        var invoice = invoices.get(id);
+        var document = invoices.document(id);
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .cacheControl(CacheControl.noStore().cachePrivate())
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(InvoicePdf.filename(invoice)).build().toString())
-                .body(InvoicePdf.render(invoice));
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(InvoicePdf.filename(document.invoice())).build().toString())
+                .body(InvoicePdf.render(document));
     }
 
     @PostMapping

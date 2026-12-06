@@ -13,7 +13,7 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Inventory and purchasing | Existing product and ledger writes retained; batched catalog balances, warehouse registry and real stock balances, vendor directory, multi-line purchase orders with partial, retry-safe linked receipts, receipt history, and returns against quantities received. Opt-in lot and serial records use the same stock ledger. Purchase receipt intake accepts explicit registered allocations at an active registered warehouse; order delivery issues selected in-stock identities and preserves movement references. Physical counts cover untracked goods. Supplier and customer returns keep links to the actual inbound and outbound stock movements. Direct tracked sales and returns retain their original identity and movement links. Audited identity counts and quarantine custody are supported. Camera lookup has manual/barcode keyboard fallback. |
 | Sales pipeline | Multi-line quotations with immutable revisions and line discounts, approval pinned to the reviewed revision, configurable amount escalation, author/reviewer separation, and two distinct reviewers for opted-in escalated quotes, order, cancellation before delivery, full delivery, and retry-safe partial shipments with per-shipment sale IDs, and manager-only closure of the undelivered remainder. Posted discounts flow through sales, invoices and credits; invoices can group multiple posted sale lines for one customer. |
 | Sales credits and collections | Eligible sales can be returned to their original warehouse with an immutable internal credit against the uncollected balance. Tracked customer returns require their original delivery lots or serials; expired lots and mismatched serial histories cannot be restocked. Memo amounts reduce invoice and customer balances without changing booked cash. Collections has aging and assigned internal follow-ups. An external refund already sent can be recorded, without executing a payment or creating a statutory credit note. |
-| Invoices | One numbered invoice per posted sale or eligible same-customer group, immutable totals and derived paid/outstanding status based on the existing payment ledger, plus an internal invoice-summary PDF. Invoice report shows original totals, credits, recorded receipts and current outstanding. No statutory e-invoicing. |
+| Invoices | One numbered invoice per posted sale or eligible same-customer group, immutable totals and derived paid/outstanding status based on the existing payment ledger, plus a standard invoice PDF with issue-time document details. Invoice report shows original totals, credits, recorded receipts and current outstanding. No statutory e-invoicing. |
 | Business intelligence | Net sales and original COGS adjusted by dated credits, product, customer and current-category profitability, matched comparisons, receipts vs booked expenses. A simple three-closed-month projection is shown only with sufficient recorded history and is not a prediction guarantee. Forecasts include holdout error when enough history exists. Business health scores four disclosed measures when all are supported. Recorded cash movements and dated customer growth report their coverage. |
 | Workspace search | Bounded, role-filtered results from readable CRM records; opens the relevant workspace. |
 | Budget planning | Monthly expense targets by category with booked actuals and remaining/spent summary. No forecasting. |
@@ -24,6 +24,20 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Notifications | In-app current risk alerts, durable scheduled occurrences for task/lead reminders and newly recorded customers/pipeline records, with per-account read status. No email or SMS delivery. |
 | Administration | Persistent role-scoped accounts, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, persisted revocation, one-time administrator-assisted password recovery, optional authenticator MFA, and restrict-only controls for sensitive role actions. |
 | Deployment foundations | Lockfile and CI test/build, local Compose example, PostgreSQL Flyway schema and indexes, a PostgreSQL migration-validation CI job, private app health probes, and a [production runbook](production-runbook.md). |
+
+## Product price history
+
+Products show a read-only price history for catalog managers. It captures the old and new selling
+price, unit cost, and tax rate with the editor, timestamp, and product version. It starts on upgrade
+and does not reconstruct earlier catalog prices or change prior quotations, posted sales or invoices.
+
+## Customer-readable invoice PDFs
+
+New bills retain the seller and buyer names and addresses, named items and SKU, and original
+posted unit prices, discounts, subtotal and tax. Configure the seller identity before issuing
+bills for customers. Earlier bills show their original totals but do not infer missing party
+or item details. The PDF uses Western glyphs and marks unsupported characters; source snapshots
+remain intact in the application. This is a standard invoice PDF, not a statutory GST e-invoice.
 
 ## Customer cash billing
 

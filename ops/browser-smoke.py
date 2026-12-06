@@ -165,6 +165,14 @@ def main():
         last.get_by_role("link", name="Business Intelligence", exact=True).click()
         expect(last.get_by_role("heading", name="Recorded cash movement", exact=True)).to_be_visible()
         last.get_by_role("link", name="Invoices", exact=True).click()
+        invoice_button = last.get_by_role("button", name="Download PDF for " + invoice["number"], exact=True)
+        with last.expect_download() as invoice_file:
+            invoice_button.click()
+        data = invoice_file.value.path().read_bytes()
+        assert data.startswith(b"%PDF")
+        for value in (b"Bill to: Synthetic CRM smoke buyer", b"Item: Synthetic fixture", b"Unit price: INR 100.00",
+                      b"Line tax: INR 18.00", b"Gross total: INR 118.00"):
+            assert value in data, value
         cash = last.get_by_role("button", name="Record cash for " + invoice["number"], exact=True)
         cash_from = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
         cash.click()
@@ -194,7 +202,19 @@ def main():
         receipt_id = downloaded.suggested_filename.removeprefix("cash-receipt-").removesuffix(".pdf")
         api.login(sales, sales_password)
         api.request("/payments/" + receipt_id + "/receipt", expected=403)
+        api.request("/products/" + str(product) + "/price-history", expected=403)
         api.bearer = admin
+        catalog = api.request("/products/" + str(product))
+        api.request("/products/" + str(product), {"sku": catalog["sku"], "name": catalog["name"],
+            "unitPrice": 125, "unitCost": 45, "taxRate": 18, "reorderLevel": 1,
+            "active": True, "version": catalog["version"]}, method="PUT")
+        last.get_by_role("link", name="Products", exact=True).click()
+        last.get_by_role("button", name="Price history for Synthetic fixture", exact=True).click()
+        history = last.get_by_role("dialog", name="Price history for Synthetic fixture", exact=True)
+        expect(history.get_by_role("cell", name="admin", exact=True)).to_be_visible()
+        expect(history.get_by_role("cell", name=re.compile("100.00.*125.00"))).to_be_visible()
+        last.keyboard.press("Escape")
+        expect(history).to_have_count(0)
         last.get_by_role("link", name="Reports", exact=True).click()
         last.get_by_role("combobox", name="Report type", exact=True).select_option("cash-receipts")
         cash_to = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()

@@ -2,21 +2,52 @@ import {A11yModule} from '@angular/cdk/a11y';
 import {Component, inject, input, signal, effect, untracked, output, DestroyRef} from '@angular/core';
 import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {FormsModule} from '@angular/forms';
+import {CurrencyPipe,DatePipe,DecimalPipe} from '@angular/common';
 import {MatButtonModule} from '@angular/material/button';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {Subscription} from 'rxjs';
 type Product={id?:number;version?:number;sku:string;name:string;barcode:string;category:string;brand:string;imageUrl:string;unitPrice:number;unitCost:number;taxRate:number;reorderLevel:number;active:boolean;stockQuantity?:number;stockStatus?:string};
 type Movement={id:number;productId:number;warehouse:string;quantity:number;reference:string;recordedAt:string;recordedBy:string};
+type PriceChange={id:number;productVersion:number;previousPrice:number;newPrice:number;previousCost:number;newCost:number;previousTax:number;newTax:number;recordedAt:string;recordedBy:string};
 type Page<T>={content:T[];totalElements:number};
-@Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule,A11yModule],template:`
+@Component({selector:'crm-catalog',imports:[FormsModule,MatButtonModule,A11yModule,CurrencyPipe,DatePipe,DecimalPipe],template:`
 <article class="panel">
 <div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small>
 @if(inventory()&&productFilterId()!==null){<div class="catalog-applied-filter"><span>Product ID {{productFilterId()}}</span><button mat-button type="button" (click)="clearProductFilter.emit()">Show all movements</button></div>}</div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
 @if(loading()){<div class="empty" role="status">Loading records…</div>}@else if(total()===0){<div class="empty">No records available.</div>}@else{
-<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.unitPrice}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
+<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.unitPrice|currency:'INR'}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button><button mat-button type="button" [attr.aria-label]="'Price history for ' + p.name" (click)="openHistory(p)">Price history</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
 <div class="pager"><button mat-button [disabled]="page()===0||loading()||busy()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()||busy()" (click)="move(1)">Next</button></div>
 </article>
+@if(historyProduct(); as selected){
+<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true"
+ aria-labelledby="price-history-heading" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="closeHistory()">
+ <div class="table-toolbar"><div><h2 id="price-history-heading">Price history for {{selected.name}}</h2>
+ <small>Catalog edits only. Previously quoted or posted prices do not change.</small></div>
+ <button mat-button type="button" cdkFocusInitial (click)="closeHistory()">Close price history</button></div>
+ @if(historyLoading()){<p role="status">Loading price history…</p>}
+ @else if(historyError()){<p class="error" role="alert">{{historyError()}}</p>}
+ @else if(!historyRows().length){<p>No price, cost, or tax edits have been recorded for this product.</p>}
+ @else{
+ <div class="table-scroll" tabindex="0" aria-label="Scrollable price history">
+ <table><thead><tr><th scope="col">Recorded (IST)</th><th scope="col">Changed by</th><th scope="col">Selling price</th>
+ <th scope="col">Unit cost</th><th scope="col">Tax</th></tr></thead><tbody>
+ @for(row of historyRows();track row.id){
+ <tr><td>{{row.recordedAt|date:'dd MMM yyyy, HH:mm:ss':'+0530'}}</td><td>{{row.recordedBy}}</td>
+ <td>{{row.previousPrice|currency:'INR'}} → {{row.newPrice|currency:'INR'}}</td>
+ <td>{{row.previousCost|currency:'INR'}} → {{row.newCost|currency:'INR'}}</td>
+ <td>{{row.previousTax|number:'1.0-2'}}% → {{row.newTax|number:'1.0-2'}}%</td></tr>
+ }
+ </tbody></table></div>
+ }
+ @if(historyCount()>25){<nav class="pager" aria-label="Price history pages">
+ <button mat-button type="button" [disabled]="historyPage()===0||historyLoading()" (click)="loadHistory(historyPage()-1)">Previous</button>
+ <span>Page {{historyPage()+1}}</span>
+ <button mat-button type="button" [disabled]="(historyPage()+1)*25>=historyCount()||historyLoading()" (click)="loadHistory(historyPage()+1)">Next</button>
+ </nav>}
+ </section></div>
+}
+
 @if(mode()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Catalog editor" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()"><div class="table-toolbar"><h2>{{mode()==='product'?'Product details':mode()==='transfer'?'Warehouse transfer':'Stock movement'}}</h2><button mat-button (click)="close()" [disabled]="busy()">Close</button></div>
 <form (ngSubmit)="save()"><div class="fields">
 @if(mode()==='product'){
@@ -31,6 +62,9 @@ export class CatalogComponent {
  token=input.required<string>();inventory=input(false);editable=input(true);productFilterId=input<number|null>(null);clearProductFilter=output<void>();
  private http=inject(HttpClient);private destroy=inject(DestroyRef);private listRequest?:Subscription;
  products=signal<Product[]>([]);movements=signal<Movement[]>([]);page=signal(0);total=signal(0);loading=signal(false);busy=signal(false);error=signal('');mode=signal<''|'product'|'movement'|'transfer'>('');
+ historyProduct=signal<Product|null>(null);historyRows=signal<PriceChange[]>([]);historyPage=signal(0);
+ historyCount=signal(0);historyLoading=signal(false);historyError=signal('');
+ private historyRequest?:Subscription;
  draft=this.blank();stock=this.blankStock();
  private blank():Product{return {sku:'',name:'',barcode:'',category:'',brand:'',imageUrl:'',unitPrice:0,unitCost:0,taxRate:0,reorderLevel:0,active:true}}
  private blankStock(){return {productId:0,quantity:1,warehouse:'',fromWarehouse:'',toWarehouse:'',direction:'IN',reference:''}}
@@ -48,6 +82,21 @@ export class CatalogComponent {
    });
  }
  move(n:number){this.page.update(v=>Math.max(0,v+n));this.load()}
+ openHistory(product:Product){
+  if(!this.editable()||product.id===undefined)return;
+  this.historyRows.set([]);this.historyCount.set(0);this.historyProduct.set(product);this.loadHistory(0);
+ }
+ loadHistory(page:number){
+  const id=this.historyProduct()?.id;
+  if(id===undefined)return;
+  this.historyRequest?.unsubscribe();this.historyLoading.set(true);this.historyError.set('');this.historyPage.set(page);
+  this.historyRequest=this.http.get<Page<PriceChange>>('/api/products/'+id+'/price-history',
+   {headers:this.headers(),params:{page,size:25}}).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+    next:r=>{this.historyRows.set(r.content);this.historyCount.set(r.totalElements);this.historyLoading.set(false)},
+    error:()=>{this.historyError.set('Unable to load price history.');this.historyLoading.set(false)}
+   });
+ }
+ closeHistory(){this.historyRequest?.unsubscribe();this.historyProduct.set(null);this.historyLoading.set(false)}
  openProduct(p?:Product){this.draft=p?{...p}:this.blank();this.error.set('');this.mode.set('product')}
  openMovement(transfer:boolean){this.stock=this.blankStock();this.error.set('');this.mode.set(transfer?'transfer':'movement')}
  close(){if(!this.busy()){this.mode.set('');this.error.set('')}}

@@ -32,6 +32,10 @@ single-business deployment. Never point an unreviewed release at live credential
 
 ## Cash-only deployment scope
 
+Configure `CRM_BILLING_SELLER_NAME` and, where appropriate, `CRM_BILLING_SELLER_ADDRESS` before issuing
+customer-facing invoices. New standard PDFs snapshot this identity, the buyer name/address, and
+named items at issue. Verify long names, the supported text, amounts, and page breaks using synthetic
+bills. Updating a profile after issue does not rewrite a bill; verify document formatting before rollout.
 Keep the optional notification, payment, and SSO labs disabled in staging and production. Validate
 normal username/password sign-in and record only cash already received. For a synthetic issued bill,
 verify that a partial receipt changes the outstanding amount, the final receipt settles the bill, and

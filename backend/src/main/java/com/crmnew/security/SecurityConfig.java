@@ -85,6 +85,7 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.POST, "/api/orders/*/shipments", "/api/orders/*/deliver").access(policy.gate(POST_DELIVERIES))
                     .requestMatchers("/api/orders/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
                     .requestMatchers("/api/leads/**", "/api/customers/**", "/api/tasks/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES)
+                    .requestMatchers(HttpMethod.GET, "/api/products/*/price-history").hasAnyAuthority(ADMIN, OWNER, MANAGER, INVENTORY)
                     .requestMatchers(HttpMethod.GET, "/api/products/**").hasAnyAuthority(ADMIN, OWNER, MANAGER, SALES, INVENTORY, ACCOUNTANT)
                     .requestMatchers("/api/products/**", "/api/inventory/**", "/api/warehouses/**", "/api/purchases/**", "/api/vendors/**")
                         .hasAnyAuthority(ADMIN, OWNER, MANAGER, INVENTORY)

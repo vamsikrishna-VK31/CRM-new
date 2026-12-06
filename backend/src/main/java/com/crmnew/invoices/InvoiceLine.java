@@ -16,6 +16,11 @@ class InvoiceLine {
     @Column(nullable=false,updatable=false,precision=19,scale=2) BigDecimal tax;
     @Column(nullable=false,updatable=false,precision=19,scale=2) BigDecimal total;
 
+    @Column(length=180,updatable=false) String itemName;
+    @Column(length=80,updatable=false) String itemSku;
+    @Column(precision=19,scale=2,updatable=false) BigDecimal billedUnitPrice;
+    @Column(precision=19,scale=2,updatable=false) BigDecimal billedDiscount;
+
     protected InvoiceLine() {}
     InvoiceLine(Long invoiceId, Sale sale) {
         this.invoiceId=invoiceId; saleId=sale.id; saleReference=sale.reference;

@@ -15,8 +15,13 @@ public class CatalogService {
  public record TransferInput(@NotNull Long productId,@NotBlank @Size(max=80) String fromWarehouse,@NotBlank @Size(max=80) String toWarehouse,@Min(1) @Max(1000000000) long quantity,@NotBlank @Size(max=180) String reference){}
  public enum Direction {IN,OUT}
  public record ProductView(Long id,Long version,String sku,String name,String barcode,String category,String brand,String imageUrl,BigDecimal unitPrice,BigDecimal unitCost,BigDecimal taxRate,long reorderLevel,boolean active,long stockQuantity,String stockStatus,Product.TrackingMode trackingMode){}
+ public record PriceChange(long id,long productVersion,BigDecimal previousPrice,BigDecimal newPrice,
+   BigDecimal previousCost,BigDecimal newCost,BigDecimal previousTax,BigDecimal newTax,Instant recordedAt,String recordedBy){}
  private final ProductRepository products; private final StockMovementRepository movements;
- public CatalogService(ProductRepository products,StockMovementRepository movements){this.products=products;this.movements=movements;}
+ private final ProductPriceRevisionRepository priceRevisions;
+ public CatalogService(ProductRepository products,StockMovementRepository movements,ProductPriceRevisionRepository priceRevisions){
+   this.products=products;this.movements=movements;this.priceRevisions=priceRevisions;
+ }
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private Product get(long id){return products.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));}
  private Product lock(long id){
@@ -32,7 +37,23 @@ public class CatalogService {
  return rows.map(p->view(p,balances.getOrDefault(p.id,0L)));}
  @Transactional(readOnly=true) public ProductView detail(long id){return view(get(id));}
  @Transactional public ProductView create(ProductInput input){Product p=new Product();apply(p,input);return view(products.saveAndFlush(p));}
- @Transactional public ProductView update(long id,ProductInput input){Product p=lock(id);if(!Objects.equals(p.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Stale product");apply(p,input);return view(products.saveAndFlush(p));}
+ @Transactional public ProductView update(long id,ProductInput input,String actor){
+  Product p=lock(id);
+  if(!Objects.equals(p.version,input.version()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Stale product");
+  var price=p.unitPrice;var cost=p.unitCost;var tax=p.taxRate;
+  apply(p,input);
+  products.saveAndFlush(p);
+  if(price.compareTo(p.unitPrice)!=0||cost.compareTo(p.unitCost)!=0||tax.compareTo(p.taxRate)!=0)
+   priceRevisions.save(new ProductPriceRevision(p,price,cost,tax,actor));
+  return view(p);
+ }
+ @Transactional(readOnly=true)
+ public Page<PriceChange> priceHistory(long productId,int page,int size){
+  if(page>100_000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid history page");
+  get(productId);
+  return priceRevisions.findByProductId(productId,page(page,size)).map(r->new PriceChange(r.id,r.productVersion,
+     r.previousPrice,r.newPrice,r.previousCost,r.newCost,r.previousTax,r.newTax,r.recordedAt,r.recordedBy));
+ }
  private void apply(Product p,ProductInput i){p.sku=i.sku().trim();p.name=i.name().trim();p.barcode=i.barcode()==null||i.barcode().isBlank()?null:i.barcode().trim();p.category=i.category();p.brand=i.brand();p.imageUrl=i.imageUrl();p.unitPrice=i.unitPrice();p.unitCost=i.unitCost();p.taxRate=i.taxRate();p.reorderLevel=i.reorderLevel();p.active=i.active();}
  private String warehouse(String s){return s.trim().toUpperCase(Locale.ROOT);}
  private StockMovement append(long id,String wh,long quantity,String reference,String actor){StockMovement m=new StockMovement();m.productId=id;m.warehouse=wh;m.quantity=quantity;m.reference=reference;m.recordedAt=Instant.now();m.recordedBy=actor;return movements.save(m);}

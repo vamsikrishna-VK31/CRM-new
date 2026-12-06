@@ -30,13 +30,15 @@
         <tbody>
           @for (invoice of rows(); track invoice.id) {
             <tr>
-              <td><strong>{{ invoice.number }}</strong></td>
+              <td><strong>{{ invoice.number }}</strong>
+                @if(invoice.buyerName){<div><small>{{ invoice.buyerName }}</small></div>}
+              </td>
               <td>
-                @if (invoice.lines.length === 1) { {{ invoice.saleReference }} <small>#{{ invoice.saleId }}</small> }
+                @if (invoice.lines.length === 1) { {{ invoice.lines[0].itemName || invoice.saleReference }} <small>#{{ invoice.saleId }}</small> }
                 @else {
                   <details><summary>{{ invoice.lines.length }} posted sales</summary>
                     <ul class="invoice-items">@for (line of invoice.lines; track line.saleId) {
-                      <li>{{ line.saleReference }} (#{{ line.saleId }}) · {{ line.quantity }} units · {{ line.total | currency:'INR' }}</li>
+                      <li>{{ line.itemName || line.saleReference }} (#{{ line.saleId }}) · {{ line.quantity }} units · {{ line.total | currency:'INR' }}</li>
                     }</ul>
                   </details>
                 }

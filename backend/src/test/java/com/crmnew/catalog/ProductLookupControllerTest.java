@@ -21,7 +21,7 @@ class ProductLookupControllerTest {
         queries++;
         return repositoryRows;
     };
-    private final CatalogService catalog = new CatalogService(null, null) {
+    private final CatalogService catalog = new CatalogService(null, null, null) {
         @Override public ProductView detail(long id) {
             detailCalls++;
             return details.get(id);
