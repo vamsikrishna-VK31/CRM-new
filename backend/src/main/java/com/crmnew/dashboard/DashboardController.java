@@ -1,12 +1,21 @@
 package com.crmnew.dashboard;
 import com.crmnew.contacts.*;
 import com.crmnew.catalog.ProductRepository;
+import com.crmnew.sales.SaleRepository;
+import java.time.*;
 import java.util.Map;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
 @RestController @RequestMapping("/api/dashboard")
 public class DashboardController {
  private final ContactRepository contacts;
  private final ProductRepository products;
- public DashboardController(ContactRepository contacts,ProductRepository products){this.contacts=contacts;this.products=products;}
- @GetMapping public Map<String,Long> summary(){return Map.of("totalLeads",contacts.countByKind(Contact.Kind.LEAD),"totalCustomers",contacts.countByKind(Contact.Kind.CUSTOMER),"activeProducts",products.countByActiveTrue());}
+ private final SaleRepository sales;
+ public DashboardController(ContactRepository contacts,ProductRepository products,SaleRepository sales){this.contacts=contacts;this.products=products;this.sales=sales;}
+ @GetMapping @Transactional(readOnly=true) public Map<String,Number> summary(){
+ ZoneId zone=ZoneId.of("Asia/Kolkata");LocalDate today=LocalDate.now(zone);
+ Instant end=today.plusDays(1).atStartOfDay(zone).toInstant();
+ var outstanding=sales.receivables();
+ return Map.ofEntries(Map.entry("totalLeads",contacts.countByKind(Contact.Kind.LEAD)),Map.entry("totalCustomers",contacts.countByKind(Contact.Kind.CUSTOMER)),Map.entry("activeProducts",products.countByActiveTrue()),Map.entry("totalOrders",sales.count()),Map.entry("totalRevenue",sales.revenue()),Map.entry("grossProfit",sales.grossProfit()),Map.entry("pendingCollections",outstanding),Map.entry("accountsReceivable",outstanding),Map.entry("todayRevenue",sales.revenueBetween(today.atStartOfDay(zone).toInstant(),end)),Map.entry("monthlyRevenue",sales.revenueBetween(today.withDayOfMonth(1).atStartOfDay(zone).toInstant(),end)),Map.entry("yearlyRevenue",sales.revenueBetween(today.withDayOfYear(1).atStartOfDay(zone).toInstant(),end)));
+ }
 }
