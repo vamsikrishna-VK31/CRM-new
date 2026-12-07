@@ -16,23 +16,25 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class AccountService {
-    record Credentials(String username, String hash, AccountRole role, long version, boolean enabled) {}
+    record Credentials(String username, String hash, AccountRole role, long version, boolean enabled, Long customRoleId) {}
     record AuditView(Long id, String actor, String subject, String action, String detail, Instant recordedAt) {}
-    record View(Long id, long version, String username, AccountRole role, boolean enabled) {}
+    record View(Long id, long version, String username, AccountRole role, boolean enabled, Long customRoleId) {}
     record Create(@NotBlank @Pattern(regexp = "[A-Za-z0-9_.@-]{3,80}") String username,
-                  @NotBlank @Size(min = 12, max = 72) String password, @NotNull AccountRole role) {}
-    record Update(@NotNull Long version, @NotNull AccountRole role, boolean enabled) {}
+                  @NotBlank @Size(min = 12, max = 72) String password, @NotNull AccountRole role, @Positive Long customRoleId) {}
+    record Update(@NotNull Long version, @NotNull AccountRole role, boolean enabled, @Positive Long customRoleId, Boolean clearCustomRole) {}
 
     private final AccountRepository accounts;
     private final PasswordEncoder encoder;
     private final AccessAuditRepository audit;
+    private final CustomRoleService customRoles;
     private final String bootstrapHash;
     private final long bootstrapVersion;
 
-    AccountService(AccountRepository accounts, AccessAuditRepository audit, PasswordEncoder encoder, @Value("${crm.admin-password}") String password,
+    AccountService(AccountRepository accounts, AccessAuditRepository audit, PasswordEncoder encoder, CustomRoleService customRoles, @Value("${crm.admin-password}") String password,
                    @Value("${crm.bootstrap-version:0}") long bootstrapVersion) {
         this.accounts = accounts;
         this.audit = audit;
+        this.customRoles = customRoles;
         this.encoder = encoder;
         this.bootstrapHash = encoder.encode(requirePassword(password));
         this.bootstrapVersion = bootstrapVersion;
@@ -51,10 +53,10 @@ class AccountService {
     @Transactional(readOnly = true)
     Optional<Credentials> lookup(String username) {
         if ("admin".equals(username)) {
-            return Optional.of(new Credentials("admin", bootstrapHash, AccountRole.SUPER_ADMIN, bootstrapVersion, true));
+            return Optional.of(new Credentials("admin", bootstrapHash, AccountRole.SUPER_ADMIN, bootstrapVersion, true, null));
         }
         return accounts.findByUsername(username).map(a ->
-                new Credentials(a.username, a.passwordHash, a.role, a.version, a.enabled));
+                new Credentials(a.username, a.passwordHash, a.role, a.version, a.enabled, a.customRoleId));
     }
 
     String fallbackHash() { return bootstrapHash; }
@@ -76,6 +78,8 @@ class AccountService {
         try { account.passwordHash = encoder.encode(requirePassword(input.password())); }
         catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage()); }
         account.role = input.role();
+        customRoles.checkAssignment(input.customRoleId(), input.role(), true);
+        account.customRoleId = input.customRoleId();
         account.enabled = true;
         var saved = accounts.saveAndFlush(account);
         audit(actor, saved, "ACCOUNT_CREATED");
@@ -87,7 +91,16 @@ class AccountService {
         CrmAccount account = accounts.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (account.username.equals(actor)) throw new ResponseStatusException(HttpStatus.CONFLICT, "You cannot change your own access");
         if (input.version() != account.version) throw new ResponseStatusException(HttpStatus.CONFLICT, "Reload this account before editing");
-        if (account.role == input.role() && account.enabled == input.enabled()) return view(account);
+        boolean clear = Boolean.TRUE.equals(input.clearCustomRole());
+        if (clear && input.customRoleId() != null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a built-in role or a custom role, not both.");
+        // Old clients omit customRoleId. They must not silently promote an assigned user
+        // to an unrestricted built-in template while changing their enabled status.
+        Long selected = clear ? null : input.customRoleId() == null ? account.customRoleId : input.customRoleId();
+        if (account.role == input.role() && account.enabled == input.enabled()
+                && java.util.Objects.equals(account.customRoleId, selected)) return view(account);
+        customRoles.checkAssignment(selected, input.role(), input.enabled());
+        account.customRoleId = selected;
         account.role = input.role();
         account.enabled = input.enabled();
         var saved = accounts.saveAndFlush(account);
@@ -107,10 +120,11 @@ class AccountService {
         event.actor = actor;
         event.subject = account.username;
         event.action = action;
-        event.detail = account.role.name() + (account.enabled ? ", enabled" : ", disabled");
+        event.detail = account.role.name() + (account.customRoleId == null ? "" : ", custom role #" + account.customRoleId)
+            + (account.enabled ? ", enabled" : ", disabled");
         event.recordedAt = Instant.now();
         audit.save(event);
     }
 
-    private static View view(CrmAccount a) { return new View(a.id, a.version, a.username, a.role, a.enabled); }
+    private static View view(CrmAccount a) { return new View(a.id, a.version, a.username, a.role, a.enabled, a.customRoleId); }
 }

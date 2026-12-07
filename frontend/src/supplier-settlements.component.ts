@@ -37,6 +37,8 @@ type Page = {content: Order[]; last: boolean};
 export class SupplierSettlementsComponent implements OnChanges {
   @Input({required:true}) token = '';
   @Input() canRecord = false;
+  @Input() showDebitMatches = true;
+  @Input() allowDebitMatch = true;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private details?: Subscription;

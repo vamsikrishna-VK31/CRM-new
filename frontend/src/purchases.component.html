@@ -6,8 +6,8 @@
       <p>Draft and track supplier orders. Record each shipment as it arrives, or receive all remaining units at once.</p>
     </div>
     <div class="purchase-actions">
-      <button mat-stroked-button type="button" (click)="openForm('vendor')">Add vendor</button>
-      <button mat-flat-button type="button" (click)="openForm('purchase')">New purchase</button>
+      @if(editable){<button mat-stroked-button type="button" (click)="openForm('vendor')">Add vendor</button>}
+      @if(editable){<button mat-flat-button type="button" (click)="openForm('purchase')">New purchase</button>}
     </div>
   </article>
 
@@ -100,12 +100,12 @@
       </div>
       <div class="purchase-actions purchase-actions-end">
         @if (!confirmation() && data.order.status === 'DRAFT') {
-          <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'order')" [disabled]="busy()">Mark ordered</button>
+          @if(editable){<button type="button" mat-flat-button (click)="askTransition(data.order.id, 'order')" [disabled]="busy()">Mark ordered</button>}
         }
         @if (!confirmation() && canReceive(data) && !receiptEditor()) {
-          <button type="button" mat-stroked-button (click)="startReceipt()" [disabled]="busy()">Record shipment</button>
+          @if(editable){<button type="button" mat-stroked-button (click)="startReceipt()" [disabled]="busy()">Record shipment</button>}
           @if(canBulkReceive(data)){
-            <button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">{{data.order.status === 'ORDERED' ? 'Receive all stock' : 'Receive remaining stock'}}</button>
+            @if(editable){<button type="button" mat-flat-button (click)="askTransition(data.order.id, 'receive')" [disabled]="busy()">{{data.order.status === 'ORDERED' ? 'Receive all stock' : 'Receive remaining stock'}}</button>}
           } @else { <small>Tracked lines require registered identities. Use Record shipment.</small> }
         }
       </div>
@@ -190,7 +190,7 @@
           <div class="purchase-actions purchase-return-heading">
             <h3 id="return-title">Supplier returns</h3>
             @if (hasReturnable(data) && !returnEditor()) {
-              <button type="button" mat-stroked-button (click)="startReturn()" [disabled]="busy()">Record return</button>
+              @if(editable){<button type="button" mat-stroked-button (click)="startReturn()" [disabled]="busy()">Record return</button>}
             }
           </div>
           @if (returnEditor()) {

@@ -42,7 +42,7 @@ type Lane = {stage: Stage; total: number; records: Card[]};
   template: `
     <section aria-labelledby="lead-board-heading" [attr.aria-busy]="loading()">
       <div class="board-heading">
-        <div><h2 id="lead-board-heading">Lead pipeline</h2><p>Review active conversations by stage. Use each card’s menu to move it.</p></div>
+        <div><h2 id="lead-board-heading">Lead pipeline</h2><p>Review active conversations by stage. @if(editable()){Use each card’s menu to move it.}</p></div>
         <button mat-button type="button" (click)="load()" [disabled]="loading() || saving() !== null">Refresh</button>
       </div>
       <p #liveMessage class="live" role="status" tabindex="-1">{{status()}}</p>
@@ -63,14 +63,14 @@ type Lane = {stage: Stage; total: number; records: Card[]};
                     @if(card.company){<span>{{card.company}}</span>}
                     @if(card.assignee){<span>Assigned to {{card.assignee}}</span>}
                     @if(card.followUp){<span>Follow-up: {{card.followUp}}</span>}
-                    <label class="move">Move lead
+                    @if(editable()){<label class="move">Move lead
                       <select [attr.aria-label]="'Move '+card.name+' to stage'" [value]="card.stage"
                         [disabled]="saving() !== null || loading()" (change)="move(card,$event)">
                         @for(stage of stages;track stage){
                           <option [value]="stage" [selected]="card.stage === stage">{{label(stage)}}</option>
                         }
                       </select>
-                    </label>
+                    </label>}
                   </li>
                 }
               </ul>
@@ -87,6 +87,7 @@ type Lane = {stage: Stage; total: number; records: Card[]};
 })
 export class LeadBoardComponent {
   readonly token = input.required<string>();
+  readonly editable=input(true);
   readonly stages = leadStages;
   readonly lanes = signal<Lane[]>([]);
   readonly loading = signal(false);

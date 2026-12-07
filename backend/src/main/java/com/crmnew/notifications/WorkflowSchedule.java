@@ -15,11 +15,17 @@ class WorkflowSchedule {
     private static final Logger LOG=LoggerFactory.getLogger(WorkflowSchedule.class);
     private final WorkflowReminders reminders;
 
-    WorkflowSchedule(WorkflowReminders reminders){this.reminders=reminders;}
+    private final CustomWorkflowEngine custom;
+
+    WorkflowSchedule(WorkflowReminders reminders, CustomWorkflowEngine custom){
+        this.reminders=reminders;
+        this.custom=custom;
+    }
 
     @Scheduled(initialDelayString="${crm.workflow.initial-delay-ms:60000}",fixedDelayString="${crm.workflow.delay-ms:300000}")
     void process(){
-        int count=reminders.scan(Instant.now());
+        Instant now=Instant.now();
+        int count=reminders.scan(now)+custom.scan(now);
         if(count>0)LOG.info("Recorded {} in-app workflow occurrences",count);
     }
 }

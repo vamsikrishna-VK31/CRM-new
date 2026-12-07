@@ -21,7 +21,7 @@ const DEFAULT_FILTER:CatalogFilter={q:'',category:'',brand:'',stock:'ALL'};
 `],template:`
 <article class="panel">
 <div class="table-toolbar"><div><h2>{{inventory()?'Stock movement history':'Product catalog'}}</h2><small>{{total()}} records</small>
-@if(inventory()&&productFilterId()!==null){<div class="catalog-applied-filter"><span>Product ID {{productFilterId()}}</span><button mat-button type="button" (click)="clearProductFilter.emit()">Show all movements</button></div>}</div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
+@if(inventory()&&productFilterId()!==null){<div class="catalog-applied-filter"><span>Product ID {{productFilterId()}}</span><button mat-button type="button" (click)="clearProductFilter.emit()">Show all movements</button></div>}</div><div><button mat-button (click)="load()" [disabled]="loading()||busy()">Refresh</button>@if(inventory()&&editable()){<button mat-flat-button (click)="openMovement(false)">Stock movement</button><button mat-button (click)="openMovement(true)">Transfer</button>}@else if(!inventory()&&editable()){<button mat-flat-button (click)="openProduct()">+ Product</button>}</div></div>
 @if(!inventory()){
 <form class="catalog-search" (ngSubmit)="applyCatalogFilters()">
  <label>Search products<input name="catalogSearch" type="search" maxlength="180" placeholder="Product name, SKU, or barcode" [(ngModel)]="catalogDraft.q"></label>

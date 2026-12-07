@@ -121,7 +121,7 @@ class InvoiceServiceTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
-    @Test void issuedDocumentCapturesBuyerSellerAndItemsWithoutReplacingOriginalSaleAmounts() {
+    @Test void issuedDocumentCapturesBuyerSellerAndItemsWithoutReplacingOriginalSaleAmounts() throws Exception {
         var buyer=new Contact();buyer.kind=Contact.Kind.CUSTOMER;buyer.name="Sample Buyer";
         buyer.company="Sample Workshop Customer";buyer.address="20 Commerce Road";
         contacts.saveAndFlush(buyer);
@@ -147,7 +147,7 @@ class InvoiceServiceTest {
         assertThat(document.invoice().lines().getFirst().itemName()).isEqualTo("Hardcover notebook");
         assertThat(document.invoice().lines().getFirst().unitPrice()).isEqualByComparingTo("100.00");
         assertThat(document.invoice().lines().getFirst().lineDiscount()).isEqualByComparingTo("10.00");
-        var pdf=new String(InvoicePdf.render(document),java.nio.charset.StandardCharsets.ISO_8859_1);
+        var pdf=String.join("\n", InvoicePdfTest.invoiceText(InvoicePdf.render(document)));
         assertThat(pdf).contains("Seller: Sample Workshop","Billing address: 20 Commerce Road",
             "Item: Hardcover notebook","Line total: INR 224.20","Outstanding balance: INR 174.20")
             .doesNotContain("New catalog description","New CRM customer name");

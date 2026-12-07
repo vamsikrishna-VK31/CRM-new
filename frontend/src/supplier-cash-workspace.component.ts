@@ -69,13 +69,13 @@ const debitDraft = (): DebitInput => ({settlementReference:'',accountAlias:'',ba
         }
       </div>
     </section>
-    <section class="panel" aria-labelledby="debit-title">
+    @if(showDebitMatches){<section class="panel" aria-labelledby="debit-title">
       <header class="panel-head"><div><h2 id="debit-title">Supplier debit reconciliation</h2>
         <p>Manually link a verified statement debit to one recorded payment or batch. This does not contact a bank or change balances.</p></div>
         <button mat-button type="button" (click)="loadDebits(0)" [disabled]="debitLoading()">Load debit matches</button>
       </header>
       <div class="body">
-        @if(canRecord && !pending()){
+        @if(canRecord && allowDebitMatch && !pending()){
           <form (ngSubmit)="reviewDebit()">
             <div class="fields">
               <label>Recorded settlement reference <input name="settlementReference" maxlength="80" [(ngModel)]="debit.settlementReference" required></label>
@@ -88,7 +88,7 @@ const debitDraft = (): DebitInput => ({settlementReference:'',accountAlias:'',ba
           </form>
         }
         @if(pending();as draft){
-          @if(draft.type==='debit'){
+          @if(draft.type==='debit'&&allowDebitMatch){
             <section class="review" aria-label="Review verified supplier debit">
               <p>{{draft.value.accountAlias}} · {{draft.value.bankReference}} · {{draft.value.debitDate}}</p>
               <p>{{draft.value.amount | supplierInr}} matches settlement <strong>{{draft.value.settlementReference}}</strong>.</p>
@@ -119,7 +119,7 @@ const debitDraft = (): DebitInput => ({settlementReference:'',accountAlias:'',ba
           </div>
         }
       </div>
-    </section>
+    </section>}
   `,
   styles:[`
     .body{padding:1rem}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.75rem;margin-bottom:.75rem;align-items:end}
@@ -132,6 +132,8 @@ const debitDraft = (): DebitInput => ({settlementReference:'',accountAlias:'',ba
 export class SupplierCashWorkspaceComponent {
   @Input({required:true}) token='';
   @Input() canRecord=false;
+  @Input() showDebitMatches=true;
+  @Input() allowDebitMatch=true;
   @Output() batchRecorded=new EventEmitter<void>();
   private readonly http=inject(HttpClient);
   private readonly destroy=inject(DestroyRef);
@@ -213,7 +215,7 @@ export class SupplierCashWorkspaceComponent {
       });
   }
   reviewDebit():void {
-    if(!this.canRecord||this.saving()||this.pending())return;
+    if(!this.canRecord||!this.showDebitMatches||!this.allowDebitMatch||this.saving()||this.pending())return;
     this.debitError.set(''); this.debitNotice.set('');
     const ref=this.debit.settlementReference.trim(), alias=this.debit.accountAlias.trim(), bankRef=this.debit.bankReference.trim();
     const amount=cents(this.debit.amount);
@@ -224,7 +226,7 @@ export class SupplierCashWorkspaceComponent {
       debitDate:this.debit.debitDate,amount:this.debit.amount.trim()}});
   }
   saveDebit(body:DebitInput):void {
-    if(!this.canRecord||this.saving())return;
+    if(!this.canRecord||!this.showDebitMatches||!this.allowDebitMatch||this.saving())return;
     this.saving.set(true);this.debitError.set('');
     this.http.post<Debit>(SUPPLIER_FINANCE+'/debit-matches',body,{headers:headers(this.token)})
       .pipe(takeUntilDestroyed(this.destroy),finalize(()=>this.saving.set(false))).subscribe({
@@ -233,6 +235,7 @@ export class SupplierCashWorkspaceComponent {
       });
   }
   loadDebits(page:number):void {
+    if(!this.showDebitMatches)return;
     this.loadingDebits?.unsubscribe();this.debitLoading.set(true);
     this.loadingDebits=this.http.get<Paged<Debit>>(SUPPLIER_FINANCE+'/debit-matches',
       {headers:headers(this.token),params:{page,size:10}})

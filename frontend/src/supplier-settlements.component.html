@@ -99,4 +99,4 @@
   </section>
   <crm-supplier-invoices [token]="token" [orderId]="current.orderId" [canRecord]="canRecord" />
 }
-<crm-supplier-cash-workspace [token]="token" [canRecord]="canRecord" (batchRecorded)="refreshOpenOrder()" />
+<crm-supplier-cash-workspace [token]="token" [canRecord]="canRecord" [showDebitMatches]="showDebitMatches" [allowDebitMatch]="allowDebitMatch" (batchRecorded)="refreshOpenOrder()" />

@@ -70,6 +70,15 @@ cluster, records a synthetic sale, invoice, and partial payment, runs the reconc
 then starts the app on the restored database and verifies the invoice balances and catalog lookup.
 To run it locally, put the matching PostgreSQL server and client tools on PATH and use
 `./ops/postgres-restore-smoke.sh path/to/packaged-crm.jar`. Run as a non-root user.
+To check a populated upgrade as well, pass the trusted previous release JAR as the second argument:
+
+```sh
+./ops/postgres-restore-smoke.sh path/to/candidate.jar path/to/previous-release.jar
+```
+
+This seeds the previous version first, then starts the candidate on that populated source and
+checks the business records before dumping and restoring it. The previous release must support
+the synthetic seed scenario used by the runner. This does not test downgrading the schema.
 
 1. Create two separate scratch databases in the same local cluster, such as
    `crm_rehearsal_source` and `crm_rehearsal_target`. Give the rehearsal role read access to
@@ -114,13 +123,14 @@ and [NGINX rate limiting](https://nginx.org/en/docs/http/ngx_http_limit_req_modu
 The browser-smoke job uses the project’s Compose deployment and disposable H2 data on the CI runner.
 It uses a randomized admin password, JWT key, and MFA encryption key, and records only synthetic
 quotes and accounts. It checks a mobile-sized role view, independent quotation reviewers, analytics
-navigation, and enrollment and sign-in with an authenticator. It also checks the skip link, mobile
+navigation, multilingual invoice text in the downloaded PDF, and enrollment and sign-in with an
+authenticator. It also checks the skip link, mobile
 sidebar keyboard focus and Escape handling, and focus containment and restoration in the quote dialog.
 After signing in with MFA it reloads the workspace to verify session, route, and theme persistence.
 This is not a full accessibility audit, and does not test a physical camera, live providers,
 a production database, or TLS setup.
 
-For a local rehearsal, use a fresh, separately named Compose project. Do not reuse an existing
+For a local rehearsal, install Poppler's `pdftotext` and use a fresh, separately named Compose project. Do not reuse an existing
 workspace volume, use a port forward, or point the script at real customer data. With Compose
 serving its loopback origin and synthetic credentials in your test environment:
 

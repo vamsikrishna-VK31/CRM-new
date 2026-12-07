@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -92,6 +93,21 @@ class Notifications {
                     "Overdue invoice " + r[1], "₹" + ((BigDecimal) r[3]).toPlainString() + " outstanding",
                     (LocalDate) r[2], false)));
         addWorkflow(alerts,today);
+        db.createQuery("""
+                from CustomWorkflowRun r where r.recordedAt>=:since order by r.recordedAt desc,r.id desc
+                """,CustomWorkflowRun.class)
+          .setParameter("since",Instant.now().minus(14,ChronoUnit.DAYS)).setMaxResults(LIMIT).getResultList()
+          .forEach(r -> {
+              String event=switch(r.triggerType) {
+                  case TASK_DUE -> "Task #"+r.subjectId+" due";
+                  case LEAD_FOLLOWUP -> "Lead #"+r.subjectId+" follow-up";
+                  case NEW_CUSTOMER -> "New customer #"+r.subjectId;
+                  case NEW_ORDER -> "New sales pipeline record #"+r.subjectId;
+              };
+              alerts.add(new Alert(key("custom",r.id,0),"CUSTOM_WORKFLOW",
+                  r.actionType==CustomWorkflow.Action.FLAG ? "warning" : "info",
+                  r.ruleName,event,r.dueDate,false));
+          });
         return List.copyOf(alerts);
     }
 

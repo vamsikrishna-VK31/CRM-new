@@ -1,4 +1,4 @@
-<article class="panel">
+@if(editable){<article class="panel">
   <div class="bank-import">
     <h2>Import recorded bank credits</h2>
     <p>Upload a UTF-8 CSV, up to 1,000 rows and 256 KiB. Use this exact header: <code>reference,credit_date,amount</code>.</p>
@@ -10,7 +10,7 @@
       </button>
     </div>
   </div>
-</article>
+</article>}
 <article class="panel">
   <div class="table-toolbar">
     <div><h2>Credit reconciliation</h2><small>Manual links to existing payments. No bank connection or money movement.</small></div>
@@ -37,9 +37,9 @@
               } @else { Unmatched }
             </td>
             <td>
-              @if (credit.status==='UNMATCHED') {
+              @if (editable && credit.status==='UNMATCHED') {
                 <button mat-button type="button" (click)="open(credit)" [attr.aria-label]="'Link payment for ' + credit.reference">Link payment</button>
-              } @else if (canCorrect) {
+              } @else if (editable && canCorrect && credit.status==='MATCHED') {
                 <button mat-button type="button" (click)="openCorrection(credit)" [attr.aria-label]="'Unlink payment for ' + credit.reference">Unlink payment</button>
               }
               <button mat-button type="button" (click)="showHistory(credit)" [attr.aria-label]="'Match history for ' + credit.reference">History</button>

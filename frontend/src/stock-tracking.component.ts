@@ -24,6 +24,7 @@ type Operation = 'IN' | 'OUT' | 'TRANSFER';
 })
 export class StockTrackingComponent implements OnInit {
   @Input({ required:true }) token = '';
+  @Input() editable = true;
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
   private readonly base = '/api/inventory/tracking';

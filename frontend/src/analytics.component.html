@@ -83,8 +83,8 @@
    <div class="analytics-flex"><div><h2>Observed finance inputs</h2>
     <p class="muted">Report expense payments only after disbursement. For inventory turnover, use verified comparable actual-cost values at the two period boundaries.</p></div>
     @if(view.inputs.canRecord){<div class="analytics-options">
-      <button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('expense')">Record expense payment</button>
-      <button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('valuation')">Record valuation</button>
+      @if(editable()){<button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('expense')">Record expense payment</button>
+      <button type="button" mat-stroked-button [disabled]="saving()" (click)="openInput('valuation')">Record valuation</button>}
     </div>}
    </div>
    <dl class="analytics-health-factors">

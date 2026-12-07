@@ -33,21 +33,21 @@ type Page={entries:Note[];page:number;size:number;hasNext:boolean};
    @if(error()){<p class="error" role="alert">{{error()}}</p>}
    <section aria-label="Contact tags">
     <h2>Tags</h2>
-    @if(tags().length){<ul class="tags">@for(t of tags();track t){<li>{{t}}<button mat-button type="button" [disabled]="tagBusy()" (click)="remove(t)" [attr.aria-label]="'Remove tag '+t">×</button></li>}</ul>}
+    @if(tags().length){<ul class="tags">@for(t of tags();track t){<li>{{t}}@if(editable()){<button mat-button type="button" [disabled]="tagBusy()" (click)="remove(t)" [attr.aria-label]="'Remove tag '+t">×</button>}</li>}</ul>}
     @else if(!tagLoading()){<p class="hint">No tags yet.</p>}
-    <form class="tag-form" (ngSubmit)="add()">
+    @if(editable()){<form class="tag-form" (ngSubmit)="add()">
      <label>New tag<input name="tag" [(ngModel)]="draftTag" required maxlength="40"></label>
      <button mat-button type="submit" [disabled]="tagBusy()||tagLoading()">Add tag</button>
-    </form>
+    </form>}
    </section>
    <section aria-label="Communication timeline">
     <h2>Communications</h2>
-    <p class="hint">Record a note, call, email or meeting. This does not send a message or an invitation.</p>
+    @if(editable()){<p class="hint">Record a note, call, email or meeting. This does not send a message or an invitation.</p>
     <form class="note-form" (ngSubmit)="append()">
      <label>Channel<select name="channel" [(ngModel)]="draftChannel">@for(c of channels;track c){<option [value]="c">{{title(c)}}</option>}</select></label>
      <label>Communication note<textarea name="note" rows="3" [(ngModel)]="draftNote" required maxlength="2000"></textarea></label>
      <button mat-flat-button type="submit" [disabled]="noteBusy()||noteLoading()">Record communication</button>
-    </form>
+    </form>}
     @if(noteLoading()){<p class="hint" role="status">Loading communication history…</p>}
     @if(notes();as page){
       @if(page.entries.length){<ol class="notes">@for(n of page.entries;track n.id){<li><strong>{{title(n.channel)}}</strong> <small>{{n.recordedAt|date:'d MMM yyyy, h:mm a':'+0530'}} IST · {{n.recordedBy}}</small><p>{{n.body}}</p></li>}</ol>}
@@ -64,6 +64,7 @@ type Page={entries:Note[];page:number;size:number;hasNext:boolean};
 })
 export class ContactWorkComponent {
  readonly token=input.required<string>();
+ readonly editable=input(true);
  readonly kind=input.required<'leads'|'customers'>();
  readonly contactId=input.required<number>();
  readonly channels=channels;

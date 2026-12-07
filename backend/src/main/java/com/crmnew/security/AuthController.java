@@ -27,8 +27,11 @@ public class AuthController {
     record SsoChallenge(String nonce, String issuer, String clientId) {}
     record SsoExchange(@NotBlank @Size(max=8192) String idToken,
                        @jakarta.validation.constraints.Pattern(regexp="[0-9]{6}") String code) {}
-    record AuthResult(String token, String role, String username, long expiresIn) {}
+    record AuthResult(String token, String role, String username, long expiresIn,
+                      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                      CustomRoleService.Profile customRole) {}
     private final AccountService accounts;
+    private final CustomRoleService customRoles;
     private final PasswordEncoder passwords;
     private final JwtEncoder encoder;
     private final LoginThrottle throttle;
@@ -38,8 +41,9 @@ public class AuthController {
     private final SsoSandbox sso;
 
     AuthController(AccountService accounts, PasswordEncoder passwords, JwtEncoder encoder, LoginThrottle throttle,
-                   SessionService sessions, AccountProtectionService protection, SsoSandbox sso, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
+                   SessionService sessions, AccountProtectionService protection, SsoSandbox sso, CustomRoleService customRoles, @Value("${crm.session-cookie-secure:false}") boolean secureCookie) {
         this.accounts = accounts;
+        this.customRoles = customRoles;
         this.passwords = passwords;
         this.encoder = encoder;
         this.throttle = throttle;
@@ -123,11 +127,13 @@ public class AuthController {
         var claims = JwtClaimsSet.builder().issuer(SecurityConfig.ISSUER).audience(List.of(SecurityConfig.AUDIENCE))
                 .subject(user.username()).issuedAt(now).expiresAt(now.plusSeconds(ttl))
                 .id(UUID.randomUUID().toString()).claim("scope", user.role().scope())
-                .claim("sid", s.sessionId()).claim("account_version", user.version()).build();
-        String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+                .claim("sid", s.sessionId()).claim("account_version", user.version());
+        if (user.customRoleId() != null) claims.claim(CustomRoleFilter.CUSTOM_ROLE_ID, user.customRoleId());
+        String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build())).getTokenValue();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, cookie(s.cookie(), Duration.between(now, s.expiresAt())))
-                .body(new AuthResult(token, user.role().name(), user.username(), ttl));
+                .body(new AuthResult(token, user.role().name(), user.username(), ttl,
+                    customRoles.profile(user.customRoleId(), user.role())));
     }
 
     private String cookie(String value, Duration ttl) {

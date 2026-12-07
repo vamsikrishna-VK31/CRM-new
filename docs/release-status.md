@@ -21,8 +21,8 @@ contact, catalog, stock, sale, payment, and expense data models and APIs. It is 
 | Employees | Paged directory, department, active state, editable attendance and role-scoped assignments for leads and pipeline records. Historical release and completion evidence is retained since capture; missing older data is not inferred. |
 | Supplier settlement | Manual payments sent and cash refunds received against pre-tax received goods value. Linked supplier returns adjust the due amount or create supplier credit; manual multi-order allocation, supplier invoice evidence and exact debit matching, not live bank action or statutory supplier accounting. |
 | Reconciliation | Import a bounded CSV of incoming credits, then manually link each to one exact recorded non-cash payment. Versioned matching and unlinking are audited and do not edit payment records or move money. |
-| Notifications | In-app current risk alerts, durable scheduled occurrences for task/lead reminders and newly recorded customers/pipeline records, with per-account read status. Owners can enable each built-in rule and set task/lead advance days. No email or SMS delivery. |
-| Administration | Persistent role-scoped accounts, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, persisted revocation, one-time administrator-assisted password recovery, optional authenticator MFA, and restrict-only controls for sensitive role actions. |
+| Notifications | In-app risk alerts and configurable built-in rules with individual read status. Owners can also combine supported triggers, conditions and internal actions, and review the rule's run history. No email or SMS delivery. |
+| Administration | Persistent accounts, reusable template-bounded custom roles, account version revocation, issuer/audience validation, BCrypt, in-process login throttling, read-only access-change audit, rotating HttpOnly browser sessions with replay checks, persisted revocation, one-time administrator-assisted password recovery, optional authenticator MFA, and further restrictions for sensitive role actions. |
 | Deployment foundations | Lockfile and CI test/build, local Compose example, PostgreSQL Flyway schema and indexes, a PostgreSQL migration-validation CI job, private app health probes, and a [production runbook](production-runbook.md). |
 
 ## Product price history
@@ -36,11 +36,23 @@ and does not reconstruct earlier catalog prices or change prior quotations, post
 New bills retain the seller and buyer names and addresses, named items and SKU, and original
 posted unit prices, discounts, subtotal and tax. Configure the seller identity before issuing
 bills for customers. Earlier bills show their original totals but do not infer missing party
-or item details. The PDF uses Western glyphs and marks unsupported characters; source snapshots
-remain intact in the application. This is a standard invoice PDF, not a statutory GST e-invoice.
+or item details. The document uses bundled fonts for Latin, Telugu and Devanagari and marks
+unsupported glyphs rather than altering source snapshots. This is a standard invoice PDF, not a
+statutory GST e-invoice.
 
 Search issued bills by number, sale reference or captured buyer name, and filter to outstanding
 or overdue balances. Search and balance filtering apply before pagination.
+
+## Custom access and workflows
+
+Super admins can create roles from existing business templates and select read or write access per
+module. Unselected and unclassified resources remain closed; existing sensitive-action controls
+still apply. An assigned role is checked at the server and UI navigation reflects its scope.
+
+Owners and super admins can add and pause custom in-app workflows on scheduled task due,
+lead follow-up, new customer, and new order signals. Rules have a supported business condition,
+an in-app action and a persistent history. New rules don't rewrite existing activity or historical
+records, and don't contact external services.
 
 ## Customer cash billing
 
@@ -112,7 +124,9 @@ acceptance remain separate from feature implementation.
    in one deployment. Review employee and customer privacy, access grants, audit retention and tested
    backup/restore.
 2. Run migration/restore rehearsal against a snapshot and explicitly validate existing balances.
-   Use the [local synthetic restore tool](../ops/verify-postgres-restore.sh) to exercise the workflow. Real staging data must receive separate authorization and validation. Flyway migrations are for an empty PostgreSQL schema; H2 data migration is a distinct job.
+   Use the [local synthetic migration and restore rehearsal](../ops/postgres-restore-smoke.sh) to
+   exercise an empty PostgreSQL install or a populated upgrade. Real staging data needs separate
+   authorization and validation. Moving H2 data to PostgreSQL is a distinct job.
 3. Validate TLS, secrets/key rotation/revocation, shared and ingress login throttling, monitoring,
    health checks, load and secure export behavior. Limit database grants and keep the application offline
    until acceptance checks are signed off.

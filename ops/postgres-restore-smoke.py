@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Barrier
@@ -24,11 +25,30 @@ def run(mode, port):
             body = response.read()
             if response.status != status:
                 raise RuntimeError(f"{path}: expected HTTP {status}, got {response.status}")
-            return json.loads(body)
+            return json.loads(body) if body and status < 400 else None
         finally:
             conn.close()
 
     token = request("/auth/login", {"username": "admin", "password": os.environ["CRM_ADMIN_PASSWORD"]})["token"]
+    if mode == "seed-features":
+        role = request("/admin/custom-roles", {"name": "Restore lead observer", "baseRole": "SALES_EXECUTIVE",
+                       "permissions": {"LEADS": "READ"}}, 201)
+        request("/admin/accounts", {"username": "restore.observer", "password": os.environ["CRM_REHEARSAL_ROLE_PASSWORD"],
+                                    "role": "SALES_EXECUTIVE", "customRoleId": role["id"]}, 201)
+        rule = request("/notifications/rules/custom", {"name": "Flag highly rated restore buyers",
+                       "trigger": "NEW_CUSTOMER", "condition": "MIN_RATING", "conditionValue": "4",
+                       "action": "FLAG", "enabled": True, "advanceDays": 0}, 201)
+        request("/customers", {"name": "Synthetic nonmatching buyer", "rating": 2}, 201)
+        customer = request("/customers", {"name": "Synthetic matching buyer", "rating": 5}, 201)
+        deadline = time.monotonic() + 30
+        while True:
+            runs = request(f"/notifications/rules/custom/{rule['id']}/runs")["runs"]
+            if runs:
+                assert [r["subjectId"] for r in runs] == [customer["id"]]
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError("The scheduled workflow did not record a matching buyer.")
+            time.sleep(0.4)
     if mode == "seed":
         assert request("/orders")["totalElements"] == 0, "Expected a fresh rehearsal database"
         buyer = request("/customers", {"name": "Synthetic Restore Buyer"}, 201)["id"]
@@ -92,9 +112,26 @@ def run(mode, port):
         assert request("/admin/notification-sandbox")["messages"][0]["status"] == "SUPPRESSED"
         assert request("/admin/payment-sandbox")["runs"][0]["status"] == "DUPLICATE_IGNORED"
         print("Restored PostgreSQL app passed login, invoice reporting, and catalog lookup.")
+        if mode == "verify":
+            roles = request("/admin/custom-roles")
+            assert len(roles) == 1 and roles[0]["permissions"]["LEADS"] == "READ"
+            custom_rules = request("/notifications/rules/custom")
+            assert len(custom_rules) == 1 and custom_rules[0]["conditionValue"] == "4"
+            rule_id = custom_rules[0]["id"]
+            runs = request(f"/notifications/rules/custom/{rule_id}/runs")["runs"]
+            assert len(runs) == 1 and runs[0]["ruleName"] == "Flag highly rated restore buyers"
+            login = request("/auth/login", {"username": "restore.observer",
+                            "password": os.environ["CRM_REHEARSAL_ROLE_PASSWORD"]})
+            token = login["token"]
+            request("/leads")
+            request("/customers", status=403)
+            request("/admin/custom-roles", status=403)
+            request("/leads", {"name": "Synthetic forbidden lead"}, status=403)
+            print("Restored role denies undeclared reads and writes; workflow records were preserved.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("seed", "verify") or os.environ.get("CRM_SMOKE_DISPOSABLE") != "1":
+    phases = ("seed", "seed-features", "verify-base", "verify")
+    if len(sys.argv) != 3 or sys.argv[1] not in phases or os.environ.get("CRM_SMOKE_DISPOSABLE") != "1":
         raise SystemExit("Run only through the local synthetic restore runner.")
     run(sys.argv[1], int(sys.argv[2]))

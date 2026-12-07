@@ -4,7 +4,7 @@ import {MatButtonModule} from '@angular/material/button';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 
 type Alert = {
-  key: string; type: 'LOW_STOCK' | 'OVERDUE_TASK' | 'OVERDUE_INVOICE' | 'TASK_DUE' | 'LEAD_FOLLOWUP' | 'NEW_CUSTOMER' | 'NEW_ORDER';
+  key: string; type: 'LOW_STOCK' | 'OVERDUE_TASK' | 'OVERDUE_INVOICE' | 'TASK_DUE' | 'LEAD_FOLLOWUP' | 'NEW_CUSTOMER' | 'NEW_ORDER' | 'CUSTOM_WORKFLOW';
   severity: 'critical' | 'warning' | 'info'; title: string; detail: string;
   dueDate?: string; read: boolean;
 };
@@ -48,10 +48,10 @@ type Inbox = {alerts: Alert[]; unreadInPreview: number; previewLimitPerSource: n
                 <h3>{{item.title}}</h3>
                 <p>{{item.detail}} @if(item.dueDate){ · Due {{item.dueDate}} }</p>
               </div>
-              @if(!item.read){
+              @if(!item.read&&editable()){
                 <button mat-button type="button" [disabled]="saving() !== '' || loading()" (click)="markRead(item)"
                   [attr.aria-label]="'Mark read: '+item.title">Mark read</button>
-              } @else {<small>Read</small>}
+              } @else {<small>{{item.read ? "Read" : "Unread"}}</small>}
             </li>
           }
         </ul>} @else {<p>No current stock, task, lead, order, customer, or invoice alerts.</p>}
@@ -62,12 +62,13 @@ type Inbox = {alerts: Alert[]; unreadInPreview: number; previewLimitPerSource: n
 })
 export class NotificationsComponent {
   readonly token=input.required<string>();
+  readonly editable=input(true);
   readonly inbox=signal<Inbox | null>(null);
   readonly loading=signal(false);
   readonly error=signal('');
   readonly status=signal('');
   readonly saving=signal('');
-  readonly label = {LOW_STOCK:'Inventory',OVERDUE_TASK:'Task',OVERDUE_INVOICE:'Invoice',TASK_DUE:'Task reminder',LEAD_FOLLOWUP:'Lead follow-up',NEW_CUSTOMER:'Customer',NEW_ORDER:'Sales pipeline'};
+  readonly label = {LOW_STOCK:'Inventory',OVERDUE_TASK:'Task',OVERDUE_INVOICE:'Invoice',TASK_DUE:'Task reminder',LEAD_FOLLOWUP:'Lead follow-up',NEW_CUSTOMER:'Customer',NEW_ORDER:'Sales pipeline',CUSTOM_WORKFLOW:'Custom workflow'};
   private readonly http=inject(HttpClient);
   private readonly destroyRef=inject(DestroyRef);
 

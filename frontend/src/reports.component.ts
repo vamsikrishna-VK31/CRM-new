@@ -1,6 +1,6 @@
 import {CurrencyPipe, DatePipe, DecimalPipe} from '@angular/common';
 import {HttpClient, HttpHeaders, HttpParams} from '@angular/common/http';
-import {ChangeDetectionStrategy, Component, inject, Input, OnDestroy, OnInit, signal} from '@angular/core';
+import {ChangeDetectionStrategy, Component, inject, Input, OnChanges, OnDestroy, OnInit, SimpleChanges, signal} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {MatButtonModule} from '@angular/material/button';
 import {finalize, Subscription} from 'rxjs';
@@ -101,9 +101,10 @@ type ReportView = {
     </article>
   `,
 })
-export class ReportsComponent implements OnInit, OnDestroy {
+export class ReportsComponent implements OnInit, OnChanges, OnDestroy {
   @Input({required: true}) token = '';
   @Input() includeEmployees = false;
+  @Input() visibleKinds: ReadonlySet<string> | null = null;
   private http = inject(HttpClient);
   private read?: Subscription;
   private exports = new Subscription();
@@ -122,12 +123,24 @@ export class ReportsComponent implements OnInit, OnDestroy {
     {kind:'payments',label:'Payments'}, {kind:'cash-receipts',label:'Cash receipts'}, {kind:'expenses',label:'Expenses'},
   ];
   options(): {kind: Kind; label: string}[] {
-    return this.includeEmployees ? [...this.baseOptions,{kind:'employees',label:'Employee attendance'}] : this.baseOptions;
+    const options = this.includeEmployees
+      ? [...this.baseOptions,{kind:'employees' as const,label:'Employee attendance'}]
+      : this.baseOptions;
+    return options.filter(option => this.visibleKinds === null || this.visibleKinds.has(option.kind));
   }
   from = '';
   to = '';
 
-  ngOnInit() { this.apply(); }
+  ngOnInit() { this.syncKind(); this.apply(); }
+  ngOnChanges(changes: SimpleChanges) {
+    if (changes['visibleKinds'] && !changes['visibleKinds'].firstChange && this.syncKind()) this.apply();
+  }
+  private syncKind() {
+    const options = this.options();
+    if (!options.length || options.some(option => option.kind === this.kind())) return false;
+    this.kind.set(options[0].kind);
+    return true;
+  }
   ngOnDestroy() { this.read?.unsubscribe(); this.exports.unsubscribe(); }
   showDates() { return this.kind() !== 'inventory' && this.kind() !== 'customers'; }
   private headers() { return new HttpHeaders({Authorization: 'Bearer ' + this.token}); }
@@ -144,7 +157,7 @@ export class ReportsComponent implements OnInit, OnDestroy {
   apply() {
     this.filter = {from:this.from,to:this.to};
     this.view.set(null);
-    this.load(0);
+    if (this.options().some(option => option.kind === this.kind())) this.load(0);
   }
   load(page: number) {
     this.read?.unsubscribe();

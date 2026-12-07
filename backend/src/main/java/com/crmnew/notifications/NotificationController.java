@@ -25,7 +25,7 @@ class NotificationController {
     @PutMapping("/{key}/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void markRead(@PathVariable String key, Principal principal) {
-        if (key.length() > 110 || !key.matches("(stock|task|invoice|workflow)-[0-9]+(?:-[0-9]+){1,2}")) {
+        if (key.length() > 110 || !key.matches("(stock|task|invoice|workflow|custom)-[0-9]+(?:-[0-9]+){1,2}")) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         try {

@@ -38,6 +38,7 @@ type Days=7|30|90;
 })
 export class AnalyticsComponent implements OnInit{
  readonly token=input.required<string>();
+ readonly editable=input(true);
  readonly profitMode=input(false);
  readonly dark=input(false);
  readonly days=signal<Days>(30);

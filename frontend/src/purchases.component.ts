@@ -35,6 +35,7 @@ const PAGE_SIZE = 25;
 })
 export class PurchasesComponent implements OnInit {
   @Input({ required: true }) token = '';
+  @Input() editable = true;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private listRequest?: Subscription;

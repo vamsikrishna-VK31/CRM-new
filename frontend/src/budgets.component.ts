@@ -59,8 +59,8 @@ function thisMonth():string {
                 <th scope="row">{{name(row.category)}}</th><td class="budget-amount">{{currency(row.amount)}}</td>
                 <td class="budget-amount">{{currency(row.actual)}}</td>
                 <td class="budget-amount" [class.overspend]="negative(row.remaining)">{{currency(row.remaining)}}</td>
-                <td><button mat-button class="budget-action" type="button" (click)="edit(row)" [disabled]="loading()||saving()"
-                  [attr.aria-label]="(row.id===null?'Set ':'Edit ')+name(row.category)+' budget'">{{row.id===null?'Set budget':'Edit'}}</button></td>
+                <td>@if(editable()){<button mat-button class="budget-action" type="button" (click)="edit(row)" [disabled]="loading()||saving()"
+                  [attr.aria-label]="(row.id===null?'Set ':'Edit ')+name(row.category)+' budget'">{{row.id===null?'Set budget':'Edit'}}</button>}</td>
               </tr>
               @if(editing()?.category===row.category){
                 <tr><td colspan="5">
@@ -84,6 +84,7 @@ function thisMonth():string {
 })
 export class BudgetsComponent {
   readonly token=input.required<string>();
+  readonly editable=input(true);
   readonly data=signal<Budget|null>(null);
   readonly editing=signal<Row|null>(null);
   readonly loading=signal(false);

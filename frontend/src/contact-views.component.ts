@@ -36,11 +36,11 @@ const stages=['NEW','CONTACTED','QUALIFIED','PROPOSAL_SENT','NEGOTIATION','WON',
      <option value="">Choose a view</option>
      @for(view of views();track view.id){<option [value]="view.id">{{view.name}}</option>}
     </select></label>
-    <button mat-button type="button" (click)="remove()" [disabled]="saving()||!selected">Delete view</button>
+    @if(editable()){<button mat-button type="button" (click)="remove()" [disabled]="saving()||!selected">Delete view</button>
     <form (ngSubmit)="save()">
      <label>New view name<input name="viewName" [(ngModel)]="name" maxlength="80" required></label>
      <button mat-button type="submit" [disabled]="saving()">Save current filters</button>
-    </form>
+    </form>}
    </div>
    @if(error()){<p class="error" role="alert">{{error()}}</p>}
    <p class="status" role="status">{{status()}}</p>
@@ -49,6 +49,7 @@ const stages=['NEW','CONTACTED','QUALIFIED','PROPOSAL_SENT','NEGOTIATION','WON',
 })
 export class ContactViewsComponent {
  readonly token=input.required<string>();
+ readonly editable=input(true);
  readonly kind=input.required<'leads'|'customers'>();
  readonly filterChange=output<ContactFilter>();
  readonly views=signal<Saved[]>([]);

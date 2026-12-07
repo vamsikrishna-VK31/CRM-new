@@ -77,7 +77,7 @@ class SsoSandbox {
         var account = accounts.lockById(id).orElseThrow(SsoSandbox::denied);
         // Recheck after taking the same account lock that manual unlink uses.
         if (!eligible(account) || identities.linkedAccount(settings.issuer,subjectHash).filter(x -> x == id).isEmpty()) throw denied();
-        var local = new AccountService.Credentials(account.username,account.passwordHash,account.role,account.version,account.enabled);
+        var local = new AccountService.Credentials(account.username,account.passwordHash,account.role,account.version,account.enabled,account.customRoleId);
         protection.verifyLogin(local, code);
         var pair = sessions.signInSandbox(local, priorCookie, settings.revision);
         accountService.audit(local.username(), account, "SANDBOX_SSO_SIGNED_IN");

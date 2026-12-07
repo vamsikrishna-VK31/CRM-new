@@ -1,14 +1,11 @@
 package com.crmnew.invoices;
 
-import com.crmnew.reports.ReportFiles;
 import java.math.BigDecimal;
-import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 
 /** Conventional invoice copy from issue-time details and the current payment balance. */
 final class InvoicePdf {
-    private static final Charset PDF_TEXT = Charset.forName("windows-1252");
     private InvoicePdf() {}
 
     static String filename(InvoiceService.InvoiceView invoice) {
@@ -62,22 +59,12 @@ final class InvoicePdf {
             "Outstanding balance: " + amount(invoice.outstanding()),
             "Payment status: " + status
         ));
-        return ReportFiles.documentPdf("Invoice " + number,
+        return InvoiceDocumentPdf.render("Invoice " + number,
             "Standard invoice copy. Not a GST e-invoice or an IRN document.", text);
     }
 
     private static void add(List<String> rows,String heading,String text,String missing) {
-        String value=text==null?missing:text;
-        if(!PDF_TEXT.newEncoder().canEncode(value))
-            value="[Contains characters not supported in this PDF]";
-        String pending=heading+": "+value;
-        while(pending.length()>100){
-            int cut=pending.lastIndexOf(' ',100);
-            if(cut<20)cut=100;
-            rows.add(pending.substring(0,cut));
-            pending="  "+pending.substring(cut).stripLeading();
-        }
-        rows.add(pending);
+        rows.add(heading + ": " + (text == null ? missing : text));
     }
 
     private static String amount(BigDecimal value) { return "INR " + value.toPlainString(); }

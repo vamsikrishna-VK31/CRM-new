@@ -46,7 +46,8 @@ public class SecurityConfig {
                     && jwt.getExpiresAt() != null && version instanceof Number number
                     && accounts.lookup(jwt.getSubject()).filter(account -> account.enabled()
                         && account.version() == number.longValue()
-                        && account.role().scope().equals(jwt.getClaims().get("scope"))).isPresent()
+                        && account.role().scope().equals(jwt.getClaims().get("scope"))
+                        && customRoleMatches(account.customRoleId(), jwt.getClaims().get(CustomRoleFilter.CUSTOM_ROLE_ID))).isPresent()
                     && sessions.valid(jwt.getClaimAsString("sid"), jwt.getSubject(), number.longValue())) {
                 return OAuth2TokenValidatorResult.success();
             }
@@ -55,11 +56,16 @@ public class SecurityConfig {
         return decoder;
     }
 
-    @Bean SecurityFilterChain filter(HttpSecurity http,RoleWritePolicy policy) throws Exception {
+    private static boolean customRoleMatches(Long actual, Object claim) {
+        return actual == null ? claim == null : claim instanceof Number number && actual == number.longValue();
+    }
+
+    @Bean SecurityFilterChain filter(HttpSecurity http,RoleWritePolicy policy,CustomRoleService roles) throws Exception {
         // Business API writes require a bearer header. The two cookie endpoints enforce SameSite Strict
         // and a non-simple browser header; no cross-origin CORS configuration exposes either endpoint.
         return http.csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .addFilterBefore(new CustomRoleFilter(roles), org.springframework.security.web.access.intercept.AuthorizationFilter.class)
                 .authorizeHttpRequests(a -> a
                     .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/password-recovery",

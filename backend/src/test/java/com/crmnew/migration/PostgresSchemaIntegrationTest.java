@@ -30,5 +30,17 @@ class PostgresSchemaIntegrationTest {
                 WHERE table_name='crm_invoice' AND column_name='sale_id'
             )
             """, Integer.class));
+        assertEquals(2, jdbc.queryForObject("""
+            SELECT count(*) FROM information_schema.key_column_usage
+            WHERE table_schema=current_schema() AND table_name='crm_account'
+              AND constraint_name='fk_account_custom_role'
+              AND column_name IN ('custom_role_id','role')
+            """, Integer.class));
+        assertEquals(2, jdbc.queryForObject("""
+            SELECT count(*) FROM information_schema.table_constraints
+            WHERE table_schema=current_schema() AND table_name='crm_custom_workflow_run'
+              AND ((constraint_name='uq_custom_workflow_run' AND constraint_type='UNIQUE')
+                OR (constraint_name='fk_custom_workflow_run_revision' AND constraint_type='FOREIGN KEY'))
+            """, Integer.class));
     }
 }

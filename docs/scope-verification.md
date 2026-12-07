@@ -10,16 +10,17 @@ more detail and confirmed limitations.
 | Leads, customers and tasks | Lead pipeline, assignment and conversion, follow-ups, customer history, activity, notes, tags, and saved contact views. |
 | Products | SKU, barcodes, product image URL, category, brand, selling price, cost, tax, and versioned price history. Catalog search and category, brand, stock and active-state filters operate before pagination. |
 | Stock and vendors | Warehouses, lot/serial tracking, counts, transfers, reorder alerts, quarantine custody, purchasing, partial receipts and returns. |
-| Sales and invoices | Quotations, approval controls, delivery, posted sales/returns, ordinary invoice PDFs, searchable invoices, due/overdue filters. |
+| Sales and invoices | Quotations, approval controls, delivery, posted sales/returns, ordinary invoice PDFs with supported multilingual text, searchable invoices, due/overdue filters. |
 | Cash and collections | Manual cash-only customer payments, partial payments, repeat-safe receipts, receipt PDFs, cash receipts reports, aging and internal follow-ups. No processing or transfer of funds. |
 | Expenses and profitability | Expenses and category budgets, revenue, product/customer/category profitability and recorded cash trends. The stock valuation is not FIFO or a statutory ledger. |
 | Employees and reports | Staff and attendance records, lead/order assignments and reporting exports in PDF, Excel and CSV. |
-| Notifications and permissions | Built-in configurable in-app rules for task due dates, lead follow-ups, new customers and new sales records. Local login, role-based access, restrict-only additional controls, audit records and optional authenticator. |
+| Notifications and permissions | Built-in rules plus a configurable in-app trigger/condition/action builder and run history. Local login, reusable custom roles with explicit read/write grants bounded by their templates, additional sensitive-action restrictions, audit records and optional authenticator. |
 
-**Not implemented as originally described:** Free-form workflow builder, arbitrary custom roles
-and grant rules, production multi-business isolation, and full parity with the original frontend
-testing/state tooling. Native-script invoice PDF rendering has not been verified. These are not
-made complete by passing CI.
+**Capability boundaries:** Workflows use supported internal events, conditions, and actions rather
+than arbitrary code. Custom roles never grant access an underlying template can't exercise and
+don't replace administrator privileges. Invoice PDFs cover bundled Latin, Telugu and Devanagari
+scripts, not all scripts or all PDF reports. Production multi-business isolation and full parity
+with the original frontend testing/state tooling are not implemented.
 
 **Explicitly excluded:** Email/SMS delivery, live banking and online payment integrations,
 organization SSO, and statutory GST e-invoicing. Ordinary invoices and cash receipts remain in scope.

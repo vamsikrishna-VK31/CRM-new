@@ -78,3 +78,15 @@ test('supplier settlement access is finance-only and manager is read-only', asyn
   assert.equal(canRecordSupplierSettlements(role),false);
  }
 });
+test('custom profiles reveal only permitted workspaces and matching reports', async () => {
+ const {allowedReportKinds,isWorkspaceVisible,startingWorkspace}=await import('../src/workspace-access.ts');
+ const reader={name:'Lead observer',enabled:true,permissions:{LEADS:'READ',INVOICES:'WRITE'}};
+ assert.equal(startingWorkspace('SALES_EXECUTIVE',reader),'Leads');
+ assert.equal(isWorkspaceVisible('SALES_EXECUTIVE','Customers',reader),false);
+ assert.equal(isWorkspaceVisible('SALES_EXECUTIVE','Invoices',reader),false);
+ assert.equal(startingWorkspace('SALES_EXECUTIVE',{...reader,enabled:false}),'Account security');
+ const reports={name:'Cash reports',enabled:true,permissions:{REPORTS:'READ',PAYMENTS:'READ'}};
+ assert.equal(isWorkspaceVisible('ACCOUNTANT','Reports',reports),true);
+ assert.deepEqual([...allowedReportKinds(reports.permissions)],['payments','cash-receipts']);
+ assert.equal(isWorkspaceVisible('ACCOUNTANT','Reports',{...reports,permissions:{REPORTS:'READ'}}),false);
+});

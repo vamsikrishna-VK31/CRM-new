@@ -3,8 +3,15 @@
 set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
-[[ $# == 1 && -f $1 ]] || { echo 'Usage: postgres-restore-smoke.sh PATH_TO_CRM_JAR' >&2; exit 2; }
+[[ ( $# == 1 || $# == 2 ) && -f $1 ]] ||
+  { echo 'Usage: postgres-restore-smoke.sh PATH_TO_CRM_JAR [PATH_TO_PREVIOUS_CRM_JAR]' >&2; exit 2; }
 jar="$(realpath "$1")"
+previous_jar=''
+if [[ $# == 2 ]]; then
+  [[ -f $2 ]] || { echo 'Previous CRM JAR does not exist.' >&2; exit 2; }
+  previous_jar="$(realpath "$2")"
+  [[ $previous_jar != "$jar" ]] || { echo 'Use two different JARs to rehearse a migration.' >&2; exit 2; }
+fi
 for tool in initdb pg_ctl createdb psql pg_dump pg_restore java curl python3 openssl; do
   command -v "$tool" >/dev/null || { echo "Missing required executable: $tool" >&2; exit 1; }
 done
@@ -24,6 +31,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 export CRM_ADMIN_USERNAME=admin CRM_DB_USERNAME="$role" CRM_DB_PASSWORD="$(openssl rand -hex 24)"
 export CRM_ADMIN_PASSWORD="$(openssl rand -hex 24)" CRM_JWT_SECRET="$(openssl rand -hex 32)"
+export CRM_REHEARSAL_ROLE_PASSWORD="$(openssl rand -hex 24)"
 export CRM_REHEARSAL_PGPASS="$work/pgpass" CRM_SMOKE_DISPOSABLE=1
 printf '%s\n' "$CRM_DB_PASSWORD" > "$work/init-pass"
 printf '127.0.0.1:%s:%s:%s:%s\n' "$port" "$source" "$role" "$CRM_DB_PASSWORD" > "$CRM_REHEARSAL_PGPASS"
@@ -34,12 +42,15 @@ for db in "$source" "$target"; do
   env -i PATH="$PATH" PGPASSWORD="$CRM_DB_PASSWORD" createdb -h 127.0.0.1 -p "$port" -U "$role" -w "$db"
 done
 start_api(){
+  local database="$1" runtime_jar="${2:-$jar}"
+  : > "$work/api.log"
   (cd "$work"; exec env -i PATH="$PATH" HOME="$work" CRM_ADMIN_USERNAME="$CRM_ADMIN_USERNAME" \
     CRM_ADMIN_PASSWORD="$CRM_ADMIN_PASSWORD" CRM_JWT_SECRET="$CRM_JWT_SECRET" \
     CRM_DB_USERNAME="$CRM_DB_USERNAME" CRM_DB_PASSWORD="$CRM_DB_PASSWORD" \
     CRM_NOTIFICATION_SANDBOX_ENABLED=true CRM_PAYMENT_SANDBOX_ENABLED=true \
-    CRM_DB_URL="jdbc:postgresql://127.0.0.1:$port/$1" java -jar "$jar" \
-    --spring.profiles.active=postgres --server.address=127.0.0.1 --server.port="$api_port") > "$work/api.log" 2>&1 &
+    CRM_DB_URL="jdbc:postgresql://127.0.0.1:$port/$database" java -jar "$runtime_jar" \
+    --spring.profiles.active=postgres --server.address=127.0.0.1 --server.port="$api_port" \
+    --crm.workflow.initial-delay-ms=1500 --crm.workflow.delay-ms=1200) > "$work/api.log" 2>&1 &
   api=$!
   for ((i=0;i<60;i++)); do
     kill -0 "$api" 2>/dev/null || break
@@ -50,8 +61,15 @@ start_api(){
   printf 'Synthetic CRM instance did not become healthy.\n' >&2
   exit 1
 }
-start_api "$source"
+start_api "$source" "${previous_jar:-$jar}"
 python3 "$root/ops/postgres-restore-smoke.py" seed "$api_port"
+if [[ -n $previous_jar ]]; then
+  stop_api
+  start_api "$source"
+  python3 "$root/ops/postgres-restore-smoke.py" verify-base "$api_port"
+  echo 'Populated previous release migrated and reconciled successfully.'
+fi
+python3 "$root/ops/postgres-restore-smoke.py" seed-features "$api_port"
 stop_api
 bash "$root/ops/verify-postgres-restore.sh" "$port" "$source" "$target" "$role"
 if bash "$root/ops/verify-postgres-restore.sh" "$port" "$source" "$target" "$role" > "$work/nonempty.log" 2>&1; then

@@ -22,6 +22,7 @@ type WarehouseStock = { code: string; registered: boolean; stock: Page<Stock> };
 })
 export class WarehousesComponent implements OnInit {
   @Input({ required: true }) token = '';
+  @Input() editable = true;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private directoryRead?: Subscription;

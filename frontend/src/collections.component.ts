@@ -36,6 +36,7 @@ type Filter = 'ALL' | 'OVERDUE' | 'ACTION_DUE';
 })
 export class CollectionsComponent implements OnChanges {
   @Input({ required: true }) token = '';
+  @Input() editable = true;
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   private request?: Subscription;

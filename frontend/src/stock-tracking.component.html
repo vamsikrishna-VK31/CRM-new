@@ -21,20 +21,20 @@
         <label>Tracking method <select name="trackingMode" [(ngModel)]="mode">
           <option value="LOT">Lot or batch</option><option value="SERIAL">Serial number</option>
         </select></label>
-        <button mat-stroked-button type="button" [disabled]="busy() || !p.active" (click)="enable(p)">Enable permanently</button>
+        @if(editable){<button mat-stroked-button type="button" [disabled]="busy() || !p.active" (click)="enable(p)">Enable permanently</button>}
       </article>
       <ng-container *ngTemplateOutlet="countPanel; context: {$implicit: p}"></ng-container>
     } @else {
       <article class="panel tracking-panel">
         <h3>{{p.trackingMode === 'LOT' ? 'Registered lots' : 'Registered serial numbers'}}</h3>
         <p>{{p.trackingMode === 'LOT' ? 'Lots can hold multiple units.' : 'A serial identifies one unit and cannot be in two warehouses at the same time.'}} Select an identity to view movements and reconcile its physical count.</p>
-        <form (ngSubmit)="register(p)" #identityForm="ngForm">
+        @if(editable){<form (ngSubmit)="register(p)" #identityForm="ngForm">
           <div class="tracking-fields">
             <label>{{p.trackingMode === 'LOT' ? 'Lot code' : 'Serial number'}} <input name="identityCode" required maxlength="80" [(ngModel)]="code"></label>
             @if (p.trackingMode === 'LOT') { <label>Expiry date (optional)<input name="expiryDate" type="date" [(ngModel)]="expiryDate"></label> }
           </div>
           <button mat-flat-button type="submit" [disabled]="busy() || identityForm.invalid || !p.active">Register identity</button>
-        </form>
+        </form>}
         @if (!identities().length) { <p>No identities registered.</p> }
         @else {
           <ul class="tracking-identities">@for (item of identities(); track item.id) {
@@ -48,7 +48,7 @@
         <article class="panel tracking-panel">
           <h3>Inventory trace: {{item.code}}</h3>
           <p>Expired lots can be removed but cannot be moved into sellable locations.</p>
-          <form (ngSubmit)="move(p,item)" #moveFields="ngForm">
+          @if(editable){<form (ngSubmit)="move(p,item)" #moveFields="ngForm">
             <div class="tracking-fields">
               <label>Movement<select name="trackedOperation" [(ngModel)]="operation"><option value="IN">Stock in</option><option value="OUT">Stock out</option><option value="TRANSFER">Transfer</option></select></label>
               <label>Warehouse<input name="trackedWarehouse" required maxlength="80" [(ngModel)]="warehouse"></label>
@@ -57,7 +57,7 @@
               <label>Movement reference<input name="trackedReference" required maxlength="80" [(ngModel)]="reference"></label>
             </div>
             <button mat-flat-button type="submit" [disabled]="busy() || moveFields.invalid || !p.active">Record tracked movement</button>
-          </form>
+          </form>}
           @if (!traces().length) { <p>No movements for this identity.</p> }
           @else {
             <div class="table-scroll" tabindex="0" role="region" aria-label="Tracked stock movements">
@@ -80,7 +80,7 @@
           <table><thead><tr><th scope="col">Return</th><th scope="col">Original warehouse</th><th scope="col">Identity</th><th scope="col">Quantity</th><th scope="col">Action</th></tr></thead>
             <tbody>@for(row of quarantine();track row.id) {
               <tr><td>#{{row.salesReturnId}}</td><td>{{row.warehouse}}</td><td>{{row.identityId===null?'Untracked':'#'+row.identityId}}</td><td>{{row.quantity | number}}</td>
-                <td><button mat-button type="button" [disabled]="busy()" (click)="prepareDisposal(row)">Record disposal</button></td></tr>
+                <td>@if(editable){<button mat-button type="button" [disabled]="busy()" (click)="prepareDisposal(row)">Record disposal</button>}</td></tr>
             }</tbody>
           </table>
         </div>
@@ -126,7 +126,7 @@
           <button mat-stroked-button type="button" (click)="getBalance(p)" [disabled]="!warehouse.trim()">Check balance</button>
         </div>
         @if (expected(); as old) {
-          <form (ngSubmit)="saveCount(p)" #countForm="ngForm">
+          @if(editable){<form (ngSubmit)="saveCount(p)" #countForm="ngForm">
             <p>System stock at {{old.warehouse}}: <strong>{{old.quantity | number}}</strong></p>
             <div class="tracking-fields">
               <label>Counted quantity<input name="counted" type="number" required min="0" [max]="p.trackingMode==='SERIAL'?1:9007199254740991" step="1" [(ngModel)]="counted"></label>
@@ -134,7 +134,7 @@
               <label>Reason<input name="countReason" required maxlength="500" [(ngModel)]="reason"></label>
             </div>
             <button mat-flat-button type="submit" [disabled]="busy() || countForm.invalid || !p.active">Confirm stock count</button>
-          </form>
+          </form>}
         }
         <h4>Count history</h4>
         @if (!counts().length) { <p>No counts recorded.</p> }

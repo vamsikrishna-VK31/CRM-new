@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { finalize } from 'rxjs';
+import { CustomWorkflowsComponent } from './custom-workflows.component';
 
 type RuleType = 'TASK_DUE' | 'LEAD_FOLLOWUP' | 'NEW_CUSTOMER' | 'NEW_ORDER';
 type Rule = { type: RuleType; enabled: boolean; advanceDays: number; revision: number; changedBy: string | null; changedAt: string | null };
@@ -16,12 +17,12 @@ const LABEL: Record<RuleType, string> = {
 @Component({
   selector: 'crm-workflow-rules',
   standalone: true,
-  imports: [FormsModule, MatButtonModule],
+  imports: [FormsModule, MatButtonModule, CustomWorkflowsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="panel rules" aria-labelledby="workflow-rules-title" [attr.aria-busy]="loading()">
       <header>
-        <div><h2 id="workflow-rules-title">In-app workflow rules</h2>
+        <div><h2 id="workflow-rules-title">Built-in workflow rules</h2>
           <p>Set which reminders run and when. Settings apply to this workspace, not just your account.</p>
         </div>
         <button mat-button type="button" (click)="load()" [disabled]="loading() || saving() !== null">Reload rules</button>
@@ -52,6 +53,7 @@ const LABEL: Record<RuleType, string> = {
       }
       <p class="help">0 days means on the due date. Changes apply to the next reminder scan. Stock, overdue task and overdue invoice alerts stay on. No external messages are sent.</p>
     </section>
+    <crm-custom-workflows [token]="token()"/>
   `,
   styles: [`
     .rules{margin-top:1rem}

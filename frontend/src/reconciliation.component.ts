@@ -31,6 +31,7 @@ type LinkHistory = {rows:MatchEvent[];page:number;hasNext:boolean};
 })
 export class ReconciliationComponent implements OnChanges {
  @Input({required:true}) token = '';
+ @Input() editable = true;
  @Input() canCorrect = false;
  private readonly http = inject(HttpClient);
  private readonly destroy = inject(DestroyRef);

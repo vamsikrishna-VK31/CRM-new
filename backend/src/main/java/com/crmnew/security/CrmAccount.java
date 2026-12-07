@@ -12,5 +12,6 @@ class CrmAccount {
     @Column(nullable = false, unique = true, length = 80) String username;
     @Column(nullable = false, length = 100) String passwordHash;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 32) AccountRole role;
+    @Column(name = "custom_role_id") Long customRoleId;
     @Column(nullable = false) boolean enabled;
 }

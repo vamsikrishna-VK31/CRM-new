@@ -2,7 +2,9 @@ import {DestroyRef, Injectable, inject} from '@angular/core';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 import {Observable, defer, firstValueFrom, from, timeout} from 'rxjs';
 
-export interface SessionInfo {token:string;role:string;username:string;expiresIn:number}
+export type PermissionGrants = Readonly<Partial<Record<string,'READ'|'WRITE'>>>;
+export interface CustomRoleProfile {name:string;enabled:boolean;permissions:PermissionGrants}
+export interface SessionInfo {token:string;role:string;username:string;expiresIn:number;customRole?:CustomRoleProfile}
 const marker={headers:{'X-CRM-Session-Request':'1'}};
 const LOCK='crm-new:auth-session';
 

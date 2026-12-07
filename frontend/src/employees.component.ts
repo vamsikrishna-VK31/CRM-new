@@ -33,7 +33,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
    </nav>
    @if(assignmentEmployee();as person){
     <button type="button" mat-button (click)="assignmentEmployee.set(null)">Back to employee directory</button>
-    @for(selected of [person];track selected.id){<crm-staff-assignments [token]="token" [employeeId]="selected.id" [name]="selected.name" [active]="selected.active" />}
+    @for(selected of [person];track selected.id){<crm-staff-assignments [editable]="editable" [token]="token" [employeeId]="selected.id" [name]="selected.name" [active]="selected.active" />}
    } @else {
    @if(employeeDraft();as record){
     <article class="panel staff-form"><h2 id="staff-form-title">{{record.id ? 'Edit employee' : 'Add employee'}}</h2>
@@ -75,7 +75,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
      @if(mode()==='directory'){
       <h2>Employee directory</h2>
       <label class="staff-filter"><input name="activeOnly" type="checkbox" [ngModel]="activeOnly()" (ngModelChange)="filterActive($event)"> Active only</label>
-      <button type="button" mat-flat-button [disabled]="saving()" (click)="openEmployee()">Add employee</button>
+      @if(editable){<button type="button" mat-flat-button [disabled]="saving()" (click)="openEmployee()">Add employee</button>}
      } @else {
       <div><h2>Attendance history</h2><p>{{selectedEmployee()?.name || 'All staff'}} · Dates are in IST</p></div>
       @if(selectedEmployee()){<button type="button" mat-button (click)="switch('attendance')">All employees</button>}
@@ -92,9 +92,9 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
          <td>{{e.employeeCode}}</td><td><b>{{e.name}}</b>@if(e.email){<div class="staff-subtle">{{e.email}}</div>}</td>
          <td>{{e.department}}</td><td>{{e.active ? 'Active' : 'Inactive'}}</td>
          <td><div class="staff-actions">
-          <button type="button" mat-button [disabled]="saving()" (click)="openEmployee(e)">Edit</button>
+          @if(editable){<button type="button" mat-button [disabled]="saving()" (click)="openEmployee(e)">Edit</button>}
           <button type="button" mat-button [disabled]="saving()" (click)="assignmentEmployee.set(e)">Assignments</button>
-          <button type="button" mat-button [disabled]="saving()||!e.active" (click)="openAttendance(e)">Record attendance</button>
+          @if(editable){<button type="button" mat-button [disabled]="saving()||!e.active" (click)="openAttendance(e)">Record attendance</button>}
           <button type="button" mat-button [disabled]="saving()" (click)="switch('attendance',e)">History</button>
          </div></td>
         </tr>}</tbody>
@@ -108,7 +108,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
         <tbody>@for(a of attendance();track a.id){<tr>
          <td>{{a.employeeName || a.employeeId}}<div class="staff-subtle">{{a.employeeCode}}</div></td>
          <td>{{a.attendanceDate}}</td><td>{{statusLabel(a.status)}}</td><td>{{a.recordedBy}}</td>
-         <td><button type="button" mat-button [disabled]="saving()" (click)="editAttendance(a)">Correct</button></td>
+         <td>@if(editable){<button type="button" mat-button [disabled]="saving()" (click)="editAttendance(a)">Correct</button>}</td>
         </tr>}</tbody>
        </table>
       </div>
@@ -126,6 +126,7 @@ type Listing<T>={rows:T[];page:number;size:number;hasNext:boolean};
 })
 export class EmployeesComponent implements OnInit,OnDestroy {
  @Input({required:true}) token='';
+ @Input() editable = true;
  private http=inject(HttpClient);
  private read?:Subscription;
  private writes=new Subscription();

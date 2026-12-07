@@ -9,7 +9,9 @@ import os
 import re
 import secrets
 import struct
+import subprocess
 import time
+import unicodedata
 from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 
@@ -85,7 +87,8 @@ def main():
     assert api.request("/orders", expected=200)["totalElements"] == 0, "Expected a fresh disposable database."
     api.request("/admin/accounts", {"username": manager, "password": manager_password, "role": "MANAGER"}, expected=201)
     api.request("/admin/accounts", {"username": sales, "password": sales_password, "role": "SALES_EXECUTIVE"}, expected=201)
-    cust = api.request("/customers", {"name": "Synthetic CRM smoke buyer"}, expected=201)["id"]
+    buyer_name = "Synthetic CRM smoke buyer శ్రీ లక్ష్మి हिन्दी"
+    cust = api.request("/customers", {"name": buyer_name}, expected=201)["id"]
     product = api.request("/products", {"name": "Synthetic fixture", "sku": "SMOKE-001", "unitPrice": 100,
         "unitCost": 40, "active": True, "taxRate": 18, "reorderLevel": 1, "category": "Fixtures", "brand": "Smoke"}, expected=201)["id"]
     cfg = api.request("/orders/approval-policy")
@@ -176,11 +179,15 @@ def main():
         invoice_button = last.get_by_role("button", name="Download PDF for " + invoice["number"], exact=True)
         with last.expect_download() as invoice_file:
             invoice_button.click()
-        data = invoice_file.value.path().read_bytes()
+        invoice_path = invoice_file.value.path()
+        data = invoice_path.read_bytes()
         assert data.startswith(b"%PDF")
-        for value in (b"Bill to: Synthetic CRM smoke buyer", b"Item: Synthetic fixture", b"Unit price: INR 100.00",
-                      b"Line tax: INR 18.00", b"Gross total: INR 118.00"):
-            assert value in data, value
+        extracted = subprocess.run(["pdftotext", str(invoice_path), "-"], check=True,
+                                   capture_output=True, text=True, encoding="utf-8").stdout
+        extracted = " ".join(unicodedata.normalize("NFC", extracted).split())
+        for value in ("Bill to: " + buyer_name, "Item: Synthetic fixture", "Unit price: INR 100.00",
+                      "Line tax: INR 18.00", "Gross total: INR 118.00"):
+            assert unicodedata.normalize("NFC", value) in extracted, value
         cashier = open_page(390, 850, is_mobile=True, has_touch=True)
         sign_in(cashier, origin, "admin", password)
         cashier.get_by_role("button", name="Open sidebar", exact=True).click()
@@ -278,7 +285,7 @@ def main():
         expect(summary).to_contain_text("Receipts: 2")
 
         last.get_by_role("link", name="Notifications", exact=True).click()
-        expect(last.get_by_role("heading", name="In-app workflow rules", exact=True)).to_be_visible()
+        expect(last.get_by_role("heading", name="Built-in workflow rules", exact=True)).to_be_visible()
         rule = last.get_by_role("form", name="Task reminders", exact=True)
         rule.get_by_label("Days early", exact=True).fill("3")
         rule.get_by_role("button", name="Save Task reminders", exact=True).click()
@@ -286,6 +293,43 @@ def main():
         last.get_by_role("button", name="Reload rules", exact=True).click()
         expect(rule.get_by_label("Days early", exact=True)).to_have_value("3")
         assert api.request("/notifications/rules")[0]["advanceDays"] == 3
+        expect(last.get_by_role("heading", name="Workflow builder", exact=True)).to_be_visible()
+        last.get_by_role("button", name="Create workflow", exact=True).click()
+        editor = last.get_by_role("form", name="New workflow", exact=True)
+        editor.get_by_label("Rule name", exact=True).fill("Smoke rating workflow")
+        editor.locator('select[name="trigger"]').select_option("NEW_CUSTOMER")
+        editor.locator('select[name="condition"]').select_option("MIN_RATING")
+        editor.locator('select[name="conditionValue"]').select_option("4")
+        editor.locator('select[name="action"]').select_option("FLAG")
+        editor.get_by_label("Enable this rule", exact=True).check()
+        editor.get_by_role("button", name="Save workflow", exact=True).click()
+        history = last.get_by_role("button", name="Run history for Smoke rating workflow", exact=True)
+        expect(history).to_be_visible()
+        history.click()
+        expect(last.get_by_role("heading", name="Run history · Smoke rating workflow", exact=True)).to_be_visible()
+        configured = api.request("/notifications/rules/custom")
+        assert len(configured) == 1 and configured[0]["enabled"] and configured[0]["conditionValue"] == "4"
+
+        last.get_by_role("link", name="Administration", exact=True).click()
+        expect(last.get_by_role("heading", name="Custom roles", exact=True)).to_be_visible()
+        last.get_by_role("button", name="New custom role", exact=True).click()
+        role_form = last.get_by_role("form", name="Custom role permissions", exact=True)
+        role_form.get_by_label("Role name", exact=True).fill("Browser lead observer")
+        role_form.get_by_role("combobox", name="Built-in template", exact=True).select_option("SALES_EXECUTIVE")
+        role_form.get_by_role("combobox", name="Leads", exact=True).select_option("READ")
+        role_form.get_by_role("button", name="Create custom role", exact=True).click()
+        expect(last.get_by_role("button", name="Edit role Browser lead observer", exact=True)).to_be_visible()
+        custom_role = api.request("/admin/custom-roles")[0]
+        observer, observer_password = "ci.observer." + nonce, secrets.token_urlsafe(24)
+        api.request("/admin/accounts", {"username": observer, "password": observer_password, "role": "SALES_EXECUTIVE",
+                                        "customRoleId": custom_role["id"]}, expected=201)
+        restricted = open_page(1280, 900)
+        sign_in(restricted, origin, observer, observer_password)
+        restricted.get_by_role("link", name="Leads", exact=True).click()
+        expect(restricted.get_by_role("heading", name="Leads", exact=True)).to_be_visible()
+        expect(restricted.get_by_role("link", name="Customers", exact=True)).to_have_count(0)
+        expect(restricted.get_by_role("link", name="Administration", exact=True)).to_have_count(0)
+        expect(restricted.get_by_role("button", name=re.compile("Add lead", re.IGNORECASE))).to_have_count(0)
 
         first.get_by_role("button", name="Close", exact=True).click()
         first.get_by_role("link", name="Account security", exact=True).click()
@@ -328,7 +372,8 @@ def main():
             assert api.request("/admin/payment-sandbox")["runs"]
         assert not errors, errors
         browser.close()
-    print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quote reviews, analytics, cash billing, MFA, and workspace reload.")
+    print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quotation reviews, analytics,"
+          " cash billing, multilingual invoice download, workflow builder, MFA and workspace reload.")
 
 
 if __name__ == "__main__":

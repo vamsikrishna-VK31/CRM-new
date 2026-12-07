@@ -30,7 +30,7 @@ type ContactKind = '' | 'leads' | 'customers';
    @media(max-width:560px){.task-state{width:100%}.task-state select{max-width:none}}
   `],
   template:`
-   @if(editing()){
+   @if(editable&&editing()){
     <article class="panel task-form"><h2 id="task-form-title">Create a follow-up task</h2>
      <form (ngSubmit)="create()" aria-labelledby="task-form-title">
       <div class="fields">
@@ -63,7 +63,7 @@ type ContactKind = '' | 'leads' | 'customers';
      <label class="task-state">Task filter<select name="filter" [ngModel]="filter()" (ngModelChange)="changeFilter($event)">
       <option value="OPEN">Open</option><option value="OVERDUE">Overdue</option><option value="COMPLETED">Completed</option><option value="ALL">All tasks</option>
      </select></label>
-     <button type="button" mat-flat-button [disabled]="editing()" (click)="open()">Add task</button>
+     @if(editable){<button type="button" mat-flat-button [disabled]="editing()" (click)="open()">Add task</button>}
     </div>
     @if(notice()){<p role="status">{{notice()}}</p>}
     @if(error()){<p class="error" role="alert">{{error()}}</p>}
@@ -76,8 +76,8 @@ type ContactKind = '' | 'leads' | 'customers';
          <td><div class="task-title">{{task.title}}</div>@if(task.notes){<p class="task-notes">{{task.notes}}</p>}</td>
          <td>{{task.contactName || '—'}}</td><td>{{task.dueDate}}</td>
          <td class="task-status">@if(task.overdue){<span class="task-overdue">Overdue</span>}@else{ {{task.state === 'OPEN' ? 'Open' : 'Completed'}} }</td>
-         <td><button type="button" mat-button [disabled]="changing() !== null" (click)="toggle(task)"
-          [attr.aria-label]="(task.state === 'OPEN' ? 'Complete ' : 'Reopen ') + task.title">{{task.state === 'OPEN' ? 'Complete' : 'Reopen'}}</button></td>
+         <td>@if(editable){<button type="button" mat-button [disabled]="changing() !== null" (click)="toggle(task)"
+          [attr.aria-label]="(task.state === 'OPEN' ? 'Complete ' : 'Reopen ') + task.title">{{task.state === 'OPEN' ? 'Complete' : 'Reopen'}}</button>}</td>
         </tr>
        }</tbody>
       </table>
@@ -93,6 +93,7 @@ type ContactKind = '' | 'leads' | 'customers';
 })
 export class TasksComponent implements OnInit,OnDestroy {
   @Input({required:true}) token='';
+  @Input() editable = true;
   private http=inject(HttpClient);
   private read?:Subscription;
   private contactRead?:Subscription;

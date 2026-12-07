@@ -31,8 +31,8 @@
               <td>{{ row.followUp ? stage[row.followUp.status] : 'Open' }}
                 <small class="secondary">{{ row.followUp?.assignee ?? 'Unassigned' }}</small></td>
               <td>{{ row.followUp?.nextActionDate ?? 'Not scheduled' }}</td>
-              <td><button mat-button type="button" (click)="open(row)"
-                [attr.aria-label]="'Edit follow-up for ' + row.invoiceNumber">Edit follow-up</button></td>
+              <td>@if(editable){<button mat-button type="button" (click)="open(row)"
+                [attr.aria-label]="'Edit follow-up for ' + row.invoiceNumber">Edit follow-up</button>}</td>
             </tr>
           }
         </tbody>

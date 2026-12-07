@@ -4,14 +4,15 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { IntegrationSandboxComponent } from './integration-sandbox.component';
 
-const roles = ['SUPER_ADMIN','BUSINESS_OWNER','MANAGER','SALES_EXECUTIVE','INVENTORY_MANAGER','ACCOUNTANT'] as const;
-type Role = typeof roles[number];
-interface Account { id: number; version: number; username: string; role: Role; enabled: boolean; }
+import { BuiltInRole as Role, CustomRole, CustomRolesComponent, builtInRoles as roles, roleLabel } from './custom-roles.component';
+
+interface Account { id: number; version: number; username: string; role: Role; enabled: boolean; customRoleId: number | null; }
+interface EditableAccount extends Account { access: string; }
 interface Restriction { role:Role; capability:string; version:number|null; restricted:boolean; }
 interface AuditEntry { id:number; actor:string; subject:string; action:string; detail:string; recordedAt:string; }
 interface AccountPage { content: Account[]; totalPages: number; }
 @Component({
-  selector:'crm-accounts',standalone:true,imports:[FormsModule,MatButtonModule,IntegrationSandboxComponent],changeDetection:ChangeDetectionStrategy.OnPush,
+  selector:'crm-accounts',standalone:true,imports:[FormsModule,MatButtonModule,IntegrationSandboxComponent,CustomRolesComponent],changeDetection:ChangeDetectionStrategy.OnPush,
   styles:[`
     .accounts{display:grid;gap:1rem}
     .settings-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.8rem}
@@ -21,6 +22,8 @@ interface AccountPage { content: Account[]; totalPages: number; }
   `],
   template:`
     <div class="accounts">
+      <crm-custom-roles [token]="token()" [roles]="customRoles()" (refresh)="loadRoles()" (changed)="loadRoles();loadAudit()"/>
+      @if(rolesError()){<p role="alert" class="error">{{rolesError()}}</p>}
       <article class="panel">
         <h2>Create an account</h2>
         <p class="hint">Set an initial password and choose the minimum access the user needs. The bootstrap admin is managed by deployment settings.</p>
@@ -28,7 +31,10 @@ interface AccountPage { content: Account[]; totalPages: number; }
           <div class="settings-fields">
             <label>Username <input name="accountUsername" [(ngModel)]="name" required minlength="3" maxlength="80" autocomplete="off"></label>
             <label>Initial password <input name="initialPassword" [(ngModel)]="password" required type="password" minlength="12" maxlength="72" autocomplete="new-password"></label>
-            <label>Role <select name="newRole" [(ngModel)]="role">@for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</select></label>
+            <label>Role <select name="newRole" [(ngModel)]="access">
+              <optgroup label="Built-in roles">@for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</optgroup>
+              <optgroup label="Custom roles">@for(r of customRoles();track r.id){@if(r.enabled){<option [value]="'custom:'+r.id">{{r.name}}</option>}}</optgroup>
+            </select></label>
           </div>
           <button mat-flat-button type="submit" [disabled]="saving()">Create account</button>
         </form>
@@ -58,8 +64,13 @@ interface AccountPage { content: Account[]; totalPages: number; }
             <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Sign-in enabled</th><th scope="col">Action</th></tr></thead>
             <tbody>@for(a of accounts();track a.id){
               <tr><td><strong>{{a.username}}</strong></td>
-                <td><select class="role-editor" [attr.aria-label]="'Role for '+a.username" [(ngModel)]="a.role">
-                  @for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</select></td>
+                <td><select class="role-editor" [attr.aria-label]="'Role for '+a.username" [(ngModel)]="a.access">
+                  <optgroup label="Built-in roles">@for(r of roles;track r){<option [value]="r">{{label(r)}}</option>}</optgroup>
+                  <optgroup label="Custom roles">
+                    @for(r of customRoles();track r.id){@if(r.enabled||a.customRoleId===r.id){<option [value]="'custom:'+r.id">{{r.name}}{{r.enabled?'':' (disabled)'}}</option>}}
+                    @if(a.customRoleId&&!lookup(a.customRoleId)){<option [value]="'custom:'+a.customRoleId">Custom role #{{a.customRoleId}}</option>}
+                  </optgroup>
+                </select></td>
                 <td><input type="checkbox" [attr.aria-label]="'Sign-in enabled for '+a.username" [(ngModel)]="a.enabled"></td>
                 <td><button mat-button [disabled]="saving()" (click)="save(a)">Save</button><button mat-button [disabled]="saving()||!a.enabled" (click)="openRecovery(a)">Recover access</button></td>
               </tr>}
@@ -101,7 +112,9 @@ export class AccountsComponent {
   readonly token=input.required<string>();
   private readonly http=inject(HttpClient);
   readonly roles=roles;
-  readonly accounts=signal<Account[]>([]);
+  readonly accounts=signal<EditableAccount[]>([]);
+  readonly customRoles=signal<CustomRole[]>([]);
+  readonly rolesError=signal('');
   readonly audit=signal<AuditEntry[]>([]);
   readonly auditError=signal('');
   readonly permissions=signal<Restriction[]>([]);
@@ -117,15 +130,29 @@ export class AccountsComponent {
   readonly recoveryCode=signal<{code:string;expiresAt:string}|null>(null);
   name='';
   password='';
-  role:Role='SALES_EXECUTIVE';
+  access:string='SALES_EXECUTIVE';
 
-  constructor(){effect(()=>{if(this.token())untracked(()=>{this.load();this.loadAudit();this.loadPermissions()});});}
-  label(role:Role):string {return role.toLowerCase().split('_').map(p=>p[0].toUpperCase()+p.slice(1)).join(' ');}
+  constructor(){effect(()=>{if(this.token())untracked(()=>{this.load();this.loadAudit();this.loadPermissions();this.loadRoles()});});}
+  readonly label=roleLabel;
+  lookup(id:number){return this.customRoles().find(role=>role.id===id);}
+  loadRoles():void{
+    this.rolesError.set('');
+    this.http.get<CustomRole[]>('/api/admin/custom-roles',{headers:this.headers()}).subscribe({
+      next:rows=>this.customRoles.set(rows),
+      error:()=>this.rolesError.set('Could not load custom roles. Refresh roles before changing assignments.'),
+    });
+  }
+  private roleAssignment(access:string, existing?:Account){
+    if(!access.startsWith('custom:'))return {role:access as Role,customRoleId:null};
+    const id=Number(access.substring(7));
+    const template=this.lookup(id)?.baseRole ?? (existing?.customRoleId===id ? existing.role : undefined);
+    return template ? {role:template,customRoleId:id} : null;
+  }
   private headers():HttpHeaders {return new HttpHeaders({Authorization:'Bearer '+this.token()});}
   load():void {
     this.error.set(''); this.loading.set(true);
     this.http.get<AccountPage>('/api/admin/accounts?page='+this.page(),{headers:this.headers()}).subscribe({
-      next:r=>{this.accounts.set(r.content);this.totalPages.set(r.totalPages);this.loading.set(false);},
+      next:r=>{this.accounts.set(r.content.map(a=>({...a,access:a.customRoleId?'custom:'+a.customRoleId:a.role})));this.totalPages.set(r.totalPages);this.loading.set(false);},
       error:()=>{this.accounts.set([]);this.error.set('Unable to load accounts. Administrator access is required.');this.loading.set(false);}
     });
   }
@@ -140,7 +167,9 @@ export class AccountsComponent {
   move(by:number):void { this.page.update(n=>Math.max(0,n+by));this.load(); }
   create():void{
     if(this.saving())return;
-    const data={username:this.name.trim(),password:this.password,role:this.role};
+    const assignment=this.roleAssignment(this.access);
+    if(!assignment){this.error.set('Select an available role.');return;}
+    const data={username:this.name.trim(),password:this.password,...assignment};
     this.password='';this.saving.set(true);this.error.set('');this.status.set('');
     this.http.post<Account>('/api/admin/accounts',data,{headers:this.headers()}).subscribe({
       next:r=>{this.saving.set(false);this.name='';this.status.set('Created '+r.username+'.');this.page.set(0);this.load();this.loadAudit();},
@@ -174,10 +203,13 @@ export class AccountsComponent {
         error:()=>{this.saving.set(false);this.error.set('Could not issue a recovery code. Refresh this account before retrying.');}
     });
   }
-  save(a:Account):void{
+  save(a:EditableAccount):void{
     if(this.saving())return;
+    const assignment=this.roleAssignment(a.access,a);
+    if(!assignment){this.error.set('Select an available role.');return;}
     this.saving.set(true);this.error.set('');this.status.set('');
-    this.http.put<Account>('/api/admin/accounts/'+a.id,{version:a.version,role:a.role,enabled:a.enabled},{headers:this.headers()}).subscribe({
+    this.http.put<Account>('/api/admin/accounts/'+a.id,{version:a.version,...assignment,enabled:a.enabled,
+      clearCustomRole:!!a.customRoleId&&!assignment.customRoleId},{headers:this.headers()}).subscribe({
       next:r=>{this.saving.set(false);this.status.set('Saved access for '+r.username+'.');this.load();this.loadAudit();},
       error:e=>{this.saving.set(false);this.error.set(e.status===409?'Access cannot be changed for this account, or the account was modified. Refresh before retrying.':'Could not save account access.');}
     });

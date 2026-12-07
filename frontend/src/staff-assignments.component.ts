@@ -33,7 +33,7 @@ type Listing={rows:Row[];page:number;hasNext:boolean;activeLeads:number;wonLeads
    </div>
    <p class="assignment-note">Outcomes reflect records currently assigned to this employee, not a historical performance score.</p>
   }
-  @if(active){
+  @if(active&&editable){
    <form class="assignment-form" (ngSubmit)="assign()">
     <div class="fields">
      <label>Record type<select aria-label="Record type" name="kind" [ngModel]="kind()" (ngModelChange)="choose($event)" [disabled]="saving()">
@@ -63,7 +63,7 @@ type Listing={rows:Row[];page:number;hasNext:boolean;activeLeads:number;wonLeads
       <tbody>@for(item of data.rows;track item.id){<tr>
        <td><b>{{item.label}}</b><br>{{item.kind==='LEAD'?'Lead':'Sales pipeline'}}</td><td>{{format(item.state)}}</td>
        <td>{{item.assignedAt|date:'mediumDate':'+0530'}}</td><td>{{item.active?'Assigned':'Released'}}</td>
-       <td>@if(item.active){
+       <td>@if(item.active&&editable){
         @if(pending()===item.id){
          <button type="button" mat-button [disabled]="saving()" (click)="release(item)">Confirm release</button>
          <button type="button" mat-button [disabled]="saving()" (click)="pending.set(null)">Keep assignment</button>
@@ -85,6 +85,7 @@ type Listing={rows:Row[];page:number;hasNext:boolean;activeLeads:number;wonLeads
 })
 export class StaffAssignmentsComponent implements OnChanges,OnDestroy {
  @Input({required:true}) token='';
+ @Input() editable = true;
  @Input({required:true}) employeeId=0;
  @Input({required:true}) name='';
  @Input({required:true}) active=false;
