@@ -37,7 +37,10 @@ const DEFAULT_FILTER:CatalogFilter={q:'',category:'',brand:'',stock:'ALL'};
 }
 @if(error()){<p class="error alert" role="alert">{{error()}}</p>}
 @if(loading()){<div class="empty" role="status">Loading records…</div>}@else if(total()===0){<div class="empty">{{!inventory()&&hasCatalogFilters()?'No products match these filters.':'No records available.'}}</div>}@else{
-<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Brand</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.brand||'—'}}</td><td>{{p.unitPrice|currency:'INR'}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button><button mat-button type="button" [attr.aria-label]="'Price history for ' + p.name" (click)="openHistory(p)">Price history</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
+<div class="table-scroll" tabindex="0" aria-label="Scrollable records">@if(inventory()){<table><thead><tr><th>Product ID</th><th>Warehouse</th><th>Quantity</th><th>Reference</th><th>Recorded at</th><th>Recorded by</th></tr></thead><tbody>@for(m of movements();track m.id){<tr><td>{{m.productId}}</td><td>{{m.warehouse}}</td><td>{{m.quantity>0?'+':''}}{{m.quantity}}</td><td>{{m.reference}}</td><td>{{m.recordedAt}}</td><td>{{m.recordedBy}}</td></tr>}</tbody></table>}@else{<table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th>Brand</th><th>Price</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>@for(p of products();track p.id){<tr><td>{{p.sku}}</td><td><b>{{p.name}}</b></td><td>{{p.category||'—'}}</td><td>{{p.brand||'—'}}</td><td>{{p.unitPrice|currency:'INR'}}</td><td>{{p.stockQuantity}}</td><td><span class="status">{{p.active?p.stockStatus:'INACTIVE'}}</span></td><td>@if(editable()){<button mat-button (click)="openProduct(p)">Edit</button>
+@if(p.active&&stockAccess()){<button mat-button type="button" (click)="adjust(p)">Add stock</button>}
+<button mat-button type="button" [disabled]="busy()" [style.color]="p.active?'#b42318':null" (click)="changeStatus(p)">{{p.active?'Delete':'Restore'}}</button>
+<button mat-button type="button" [attr.aria-label]="'Price history for ' + p.name" (click)="openHistory(p)">Price history</button>}@else{<span class="muted">View only</span>}</td></tr>}</tbody></table>}</div>}
 <div class="pager"><button mat-button [disabled]="page()===0||loading()||busy()" (click)="move(-1)">Previous</button><span>Page {{page()+1}}</span><button mat-button [disabled]="(page()+1)*25>=total()||loading()||busy()" (click)="move(1)">Next</button></div>
 </article>
 @if(historyProduct(); as selected){
@@ -70,17 +73,27 @@ const DEFAULT_FILTER:CatalogFilter={q:'',category:'',brand:'',stock:'ALL'};
 }
 
 @if(mode()){<div class="modal-backdrop"><section class="panel modal" role="dialog" aria-modal="true" aria-label="Catalog editor" cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (keydown.escape)="close()"><div class="table-toolbar"><h2>{{mode()==='product'?'Product details':mode()==='transfer'?'Warehouse transfer':'Stock movement'}}</h2><button mat-button (click)="close()" [disabled]="busy()">Close</button></div>
-<form (ngSubmit)="save()"><div class="fields">
+<form (ngSubmit)="save()">
+@if(mode()==='product'&&stockAccess()){
+ <p>Current stock: <strong>{{draft.stockQuantity??0}}</strong> · Use Save &amp; add stock to enter a quantity and warehouse.</p>
+}
+@if(mode()==='movement'&&chosen){
+ <p><strong>{{chosen.name}}</strong> · SKU {{chosen.sku}} · Current stock: {{chosen.stockQuantity??0}}</p>
+ <p>Enter the quantity to add or remove. Saving records a separate stock movement.</p>
+}<div class="fields">
 @if(mode()==='product'){
-<label>SKU<input name="sku" [(ngModel)]="draft.sku" required maxlength="80"></label><label>Name<input name="name" [(ngModel)]="draft.name" required maxlength="180"></label><label>Barcode<input name="barcode" [(ngModel)]="draft.barcode" maxlength="80"></label><label>Category<input name="category" [(ngModel)]="draft.category"></label><label>Brand<input name="brand" [(ngModel)]="draft.brand"></label><label>Image URL<input name="imageUrl" [(ngModel)]="draft.imageUrl"></label><label>Unit price<input name="unitPrice" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitPrice"></label><label>Unit cost<input name="unitCost" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitCost"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required [(ngModel)]="draft.taxRate"></label><label>Reorder level<input name="reorderLevel" type="number" min="0" step="1" required [(ngModel)]="draft.reorderLevel"></label><label>Active<input name="active" type="checkbox" [(ngModel)]="draft.active"></label>
+<label>SKU<input name="sku" [(ngModel)]="draft.sku" required maxlength="80"></label><label>Name<input name="name" [(ngModel)]="draft.name" required maxlength="180"></label><label>Barcode<input name="barcode" [(ngModel)]="draft.barcode" maxlength="80"></label><label>Category<input name="category" [(ngModel)]="draft.category"></label><label>Brand<input name="brand" [(ngModel)]="draft.brand"></label><label>Image URL (optional)<input name="imageUrl" [(ngModel)]="draft.imageUrl"></label><label>Unit price<input name="unitPrice" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitPrice"></label><label>Unit cost<input name="unitCost" type="number" min="0" step="0.01" required [(ngModel)]="draft.unitCost"></label><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required [(ngModel)]="draft.taxRate"></label><label>Reorder level (low stock alert)<input name="reorderLevel" type="number" min="0" step="1" required [(ngModel)]="draft.reorderLevel"></label><label>Active<input name="active" type="checkbox" [(ngModel)]="draft.active"></label>
 }@else{
-<label>Product ID<input name="productId" type="number" min="1" step="1" required [(ngModel)]="stock.productId"></label><label>Quantity<input name="quantity" type="number" min="1" max="1000000000" step="1" required [(ngModel)]="stock.quantity"></label>
+<label>Product ID<input name="productId" [readonly]="!!chosen" type="number" min="1" step="1" required [(ngModel)]="stock.productId"></label><label>Quantity<input name="quantity" type="number" min="1" max="1000000000" step="1" required [(ngModel)]="stock.quantity"></label>
 @if(mode()==='transfer'){<label>From warehouse<input name="from" required maxlength="80" [(ngModel)]="stock.fromWarehouse"></label><label>To warehouse<input name="to" required maxlength="80" [(ngModel)]="stock.toWarehouse"></label>}@else{<label>Warehouse<input name="warehouse" required maxlength="80" [(ngModel)]="stock.warehouse"></label><label>Direction<select name="direction" [(ngModel)]="stock.direction"><option value="IN">Stock in</option><option value="OUT">Stock out</option></select></label>}
 <label>Reference<input name="reference" required maxlength="180" [(ngModel)]="stock.reference"></label>
-}</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" (click)="close()" [disabled]="busy()">Cancel</button><button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Save'}}</button></div></form></section></div>}
+}</div>@if(error()){<p class="error" role="alert">{{error()}}</p>}<div class="form-actions"><button mat-button type="button" (click)="close()" [disabled]="busy()">Cancel</button>@if(mode()==='product'&&stockAccess()&&draft.active){
+ <button mat-button type="button" [disabled]="busy()" (click)="save(true)">Save &amp; add stock</button>
+}
+<button mat-flat-button type="submit" [disabled]="busy()">{{busy()?'Saving…':'Save'}}</button></div></form></section></div>}
 `})
 export class CatalogComponent {
- token=input.required<string>();inventory=input(false);editable=input(true);productFilterId=input<number|null>(null);clearProductFilter=output<void>();
+ token=input.required<string>();inventory=input(false);editable=input(true);stockAccess=input(false);productFilterId=input<number|null>(null);clearProductFilter=output<void>();
  private http=inject(HttpClient);private destroy=inject(DestroyRef);private listRequest?:Subscription;
  products=signal<Product[]>([]);movements=signal<Movement[]>([]);page=signal(0);total=signal(0);loading=signal(false);busy=signal(false);error=signal('');mode=signal<''|'product'|'movement'|'transfer'>('');
  historyProduct=signal<Product|null>(null);historyRows=signal<PriceChange[]>([]);historyPage=signal(0);
@@ -130,12 +143,30 @@ export class CatalogComponent {
  }
  closeHistory(){this.historyRequest?.unsubscribe();this.historyProduct.set(null);this.historyLoading.set(false)}
  openProduct(p?:Product){this.draft=p?{...p}:this.blank();this.error.set('');this.mode.set('product')}
- openMovement(transfer:boolean){this.stock=this.blankStock();this.error.set('');this.mode.set(transfer?'transfer':'movement')}
+ chosen?:Product;
+ changeStatus(p:Product){
+  if(!p.id||!this.editable()||this.busy())return;
+  const message=p.active
+   ? 'Delete '+p.name+' from active products? It will be hidden from the shop. Stock and history are kept. Restore it using the Inactive filter.'
+   : 'Restore '+p.name+'? Previously published items will be visible in the shop again.';
+  if(!window.confirm(message))return;
+  this.openProduct(p);
+  this.draft.active=!p.active;
+  this.save();
+ }
+ adjust(p:Product){
+  if(!this.stockAccess()||!p.id||!p.active)return;
+  this.openMovement(false);
+  this.chosen=p;
+  this.stock.productId=p.id;
+  this.stock.reference='Stock · '+p.id+' · '+Date.now();
+ }
+ openMovement(transfer:boolean){this.chosen=undefined;this.stock=this.blankStock();this.error.set('');this.mode.set(transfer?'transfer':'movement')}
  close(){if(!this.busy()){this.mode.set('');this.error.set('')}}
- save(){if(this.busy())return;this.busy.set(true);this.error.set('');const options={headers:this.headers()};let request;
+ save(addStock=false){if(this.busy())return;this.busy.set(true);this.error.set('');const options={headers:this.headers()};let request;
  if(this.mode()==='product'){const {stockQuantity,stockStatus,id,...body}=this.draft;request=id?this.http.put('/api/products/'+id,body,options):this.http.post('/api/products',body,options)}
  else if(this.mode()==='transfer'){const {productId,quantity,fromWarehouse,toWarehouse,reference}=this.stock;request=this.http.post('/api/inventory/transfers',{productId,quantity,fromWarehouse,toWarehouse,reference},options)}
  else {const {productId,quantity,warehouse,direction,reference}=this.stock;request=this.http.post('/api/inventory/movements',{productId,quantity,warehouse,direction,reference},options)}
- request.subscribe({next:()=>{this.busy.set(false);this.mode.set('');this.page.set(0);this.load()},error:e=>{this.busy.set(false);this.error.set(e.status===409?'Conflict: check stock, product version or active status.':'Unable to save. Check the entered values.')}})
+ request.subscribe({next:(result:unknown)=>{this.busy.set(false);this.mode.set('');this.page.set(0);this.load();if(addStock)this.adjust({...this.draft,id:this.draft.id??(result as Product).id})},error:e=>{this.busy.set(false);this.error.set(e.status===409?'Conflict: check stock, product version or active status.':'Unable to save. Check the entered values.')}})
  }
 }
