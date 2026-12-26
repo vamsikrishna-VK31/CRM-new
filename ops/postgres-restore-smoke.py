@@ -31,6 +31,20 @@ def run(mode, port):
 
     token = request("/auth/login", {"username": "admin", "password": os.environ["CRM_ADMIN_PASSWORD"]})["token"]
     if mode == "seed-features":
+        product_id = request("/products")["content"][0]["id"]
+        assert not request("/shop/items")
+        request(f"/admin/shop/listings/{product_id}?visible=true", method="PUT")
+        admin_token, token = token, None
+        request("/admin/shop/orders", status=401)
+        item = request("/shop/items")[0]
+        assert set(item) == {"id", "name", "price"}
+        order = {"id":"1bba5740-5c72-4033-9dbc-f550a6767031", "customerName":"Synthetic Shopper",
+                 "phone":"9999999999", "lines":[{"id":product_id,"quantity":2,"price":item["price"]}]}
+        request("/shop/orders", {**order,"lines":[{**order["lines"][0],"price":1}]}, 409)
+        for _ in range(2):
+            assert request("/shop/orders",order)["id"] == order["id"]
+        token = admin_token
+        assert len(request("/admin/shop/orders")) == 1
         role = request("/admin/custom-roles", {"name": "Restore lead observer", "baseRole": "SALES_EXECUTIVE",
                        "permissions": {"LEADS": "READ"}}, 201)
         request("/admin/accounts", {"username": "restore.observer", "password": os.environ["CRM_REHEARSAL_ROLE_PASSWORD"],
@@ -113,6 +127,12 @@ def run(mode, port):
         assert request("/admin/payment-sandbox")["runs"][0]["status"] == "DUPLICATE_IGNORED"
         print("Restored PostgreSQL app passed login, invoice reporting, and catalog lookup.")
         if mode == "verify":
+            online = request("/admin/shop/orders")
+            assert len(online) == 1 and online[0]["customerName"] == "Synthetic Shopper"
+            assert json.loads(online[0]["snapshot"])[0]["quantity"] == 2
+            request("/admin/shop/orders/"+online[0]["id"]+"?reviewed=true", method="PUT")
+            assert not request("/admin/shop/orders")
+            assert len(request("/admin/shop/orders?reviewed=true")) == 1
             roles = request("/admin/custom-roles")
             assert len(roles) == 1 and roles[0]["permissions"]["LEADS"] == "READ"
             custom_rules = request("/notifications/rules/custom")

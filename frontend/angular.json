@@ -9,6 +9,7 @@
         "build": {
           "builder": "@angular/build:application",
           "options": {
+            "assets": [{"glob":"**/*","input":"src/shop","output":"shop"}],
             "browser": "src/main.ts",
             "index": "src/index.html",
             "tsConfig": "tsconfig.json",
