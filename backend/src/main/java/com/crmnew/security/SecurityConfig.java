@@ -68,6 +68,9 @@ public class SecurityConfig {
                 .addFilterBefore(new CustomRoleFilter(roles), org.springframework.security.web.access.intercept.AuthorizationFilter.class)
                 .authorizeHttpRequests(a -> a
                     .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
+                    .requestMatchers(HttpMethod.GET, "/api/shop/items").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/shop/orders").permitAll()
+                    .requestMatchers("/api/admin/shop/**").hasAuthority(ADMIN)
                     .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/logout", "/api/auth/password-recovery",
                         "/api/auth/sso-sandbox/challenge", "/api/auth/sso-sandbox/exchange").permitAll()
                     .requestMatchers("/api/auth/authenticator/**", "/api/auth/write-restrictions").authenticated()

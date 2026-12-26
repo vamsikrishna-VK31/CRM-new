@@ -119,6 +119,26 @@ def main():
             page.set_default_timeout(15000)
             return page
 
+        api.bearer = admin
+        api.request(f"/admin/shop/listings/{product}?visible=true", method="PUT")
+        for width in (375, 1280):
+            shopper = open_page(width, 820)
+            shopper.goto(origin + "/shop/index.html")
+            add = shopper.get_by_role("button", name="Add Synthetic fixture")
+            add.click()
+            add.click()
+            expect(shopper.locator("#summary")).to_contain_text("236.00")
+            assert shopper.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            shopper.get_by_label("Your name").fill(f"Shopper {width}")
+            shopper.get_by_label("Phone number").fill("9999999999")
+            shopper.get_by_role("button", name="Place order").click()
+            expect(shopper.locator("#receipt")).to_be_visible()
+            shop_ref = shopper.locator("#reference").inner_text()
+            saved = next(o for o in api.request("/admin/shop/orders") if o["id"] == shop_ref)
+            assert saved["customerName"] == f"Shopper {width}"
+            assert json.loads(saved["snapshot"])[0]["quantity"] == 2
+            shopper.close()
+
         salesperson = open_page(390, 850, is_mobile=True, has_touch=True)
         sign_in(salesperson, origin, sales, sales_password)
         menu = salesperson.get_by_role("button", name="Open sidebar", exact=True)

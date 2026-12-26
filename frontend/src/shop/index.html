@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#104c43">
+<link rel="manifest" href="./shop.webmanifest">
+<title>Market · Place an order</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1060px;padding:24px;color:#193e38;background:#f6f5ed;font:16px/1.5 system-ui}
+header{background:#104c43;color:white;padding:30px;border-radius:22px;margin-bottom:24px}
+h1{font: bold 42px Georgia;margin:8px 0}h2{font-size:21px;margin:0 0 12px}
+small{font-weight:700;letter-spacing:2px;color:#d4ef94}
+main{display:grid;grid-template-columns:3fr 2fr;gap:24px}
+article,form{background:white;padding:20px;border-radius:18px;box-shadow:0 2px 6px #193e3809}
+article{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0}
+b{overflow-wrap:anywhere}input,button{border:1px solid #ccd7cf;border-radius:12px;padding:12px;font:inherit}
+input{width:100%;margin:5px 0 12px}button{background:#104c43;color:white;cursor:pointer;min-width:44px}
+button:disabled{opacity:.45}form{align-self:start;position:sticky;top:10px}form button{width:100%}
+output{display:inline-block;text-align:center;min-width:35px}article span{white-space:nowrap}
+a{color:inherit}#jump{background:#d4ef94;padding:12px;border-radius:14px;display:block;text-align:center;font-weight:bold;text-decoration:none;position:sticky;top:6px}
+#receipt{overflow-wrap:anywhere} [role=alert]{color:#963411}
+@media(max-width:740px){main{display:block}body{padding:14px}form{position:static;margin-top:18px}article{padding:14px}h1{font-size:34px}}
+</style></head>
+<body><header><small>MARKET / ONLINE ORDERS</small><h1>Shop the collection</h1>
+Choose your items and leave your number. The store will confirm availability and payment by phone.</header>
+<section id="receipt" hidden tabindex="-1"><h2>Order received</h2>Keep this reference for your order.
+<p id="reference"></p><a href="./index.html">Start another order</a></section>
+<main id="shop"><section><input type="search" id="search" aria-label="Search items" placeholder="Search items">
+<a id="jump" href="#cart">View basket</a><div id="items">Loading items…</div></section>
+<form id="cart"><h2>Your basket</h2><div id="summary" aria-live="polite"></div>
+<p>Prices include applicable tax. No payment is taken here.</p>
+<label>Your name<input name="customerName" required maxlength="100" autocomplete="name"></label>
+<label>Phone number<input type="tel" name="phone" required pattern="[+]?[0-9]{7,15}" placeholder="10-digit mobile number" autocomplete="tel"></label>
+<button id="submit" disabled>Place order</button><p role="alert" id="error"></p></form></main>
+<script type="module" src="./shop.js"></script></body></html>
