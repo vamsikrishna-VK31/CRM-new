@@ -421,6 +421,16 @@ def main():
         expect(modal).to_have_count(0)
         expect(last.get_by_role("cell",name="Basket rice",exact=True)).to_have_count(2)
         expect(last.get_by_role("cell",name="Basket buyer",exact=True)).to_have_count(2)
+        last.get_by_role("link",name="Administration",exact=True).click()
+        last.locator('input[name="accountUsername"]').fill("shop.staff")
+        pw=last.locator('input[name="initialPassword"]')
+        pw.fill("short")
+        create_btn=last.get_by_role("button",name="Create account",exact=True)
+        create_btn.click()
+        expect(last.get_by_text("Initial password must contain at least 12 characters.",exact=True)).to_be_visible()
+        pw.fill(secrets.token_hex(15))
+        create_btn.click()
+        expect(last.get_by_text("Created shop.staff.",exact=True)).to_be_visible()
         assert not errors, errors
         browser.close()
     print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quotation reviews, analytics,"

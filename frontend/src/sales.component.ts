@@ -48,7 +48,15 @@ type Page<T>={content:T[];totalElements:number};
   <crm-order-delivery-allocations [token]="token" [lines]="allocationLines()" [directWarehouse]="warehouse.trim()" (checked)="directAllocations.set($event)"/>
 }@if(!payMode()){
 <button mat-button type="button" (click)="addLine()" [disabled]="busy()||!productId||directAllocations()===null">Add to list</button>
-<h3>Purchase list</h3>
+<p role="status">
+@if(!customerId){Add a customer or select an existing customer.}
+@else if(!productId&&!basket.length){Choose a product with available stock.}
+@else if(productId&&!warehouse.trim()){Enter the warehouse where this product is stocked.}
+@else if(productId&&(!quantity||quantity<1)){Enter a positive quantity.}
+@else if(productId&&directAllocations()===null){Check warehouse and stock allocation.}
+@else if(productId){Click Add to list before confirming the sale.}
+@else if(basket.length){Add another product or confirm the transaction.}
+</p><h3>Purchase list</h3>
 @for(row of basket;track $index){<div>{{row.label}} × {{row.quantity}} · {{row.warehouse}}
 <button mat-button type="button" [disabled]="busy()" (click)="basket.splice($index,1)">Remove</button></div>}
 @if(basket.length){<p>Estimated total including tax: {{estimate()|currency:'INR'}}</p>}
@@ -106,7 +114,7 @@ export class SalesComponent implements OnChanges,OnDestroy {
   this.productId=null;this.quantity=1;this.updateAllocationLines();
  }
  checkout(){
-  if(this.busy()||!this.customerId||!this.basket.length||this.productId||!this.reference.trim())return;
+  if(!this.reference.trim()){this.error.set("Enter a unique sale reference.");return}if(this.busy()||!this.customerId||!this.basket.length||this.productId||!this.reference.trim())return;
   const customerId=this.customerId;
   const lines=this.basket.map(({label,...row},i)=>({...row,customerId,reference:this.reference.trim()+(this.basket.length>1?'-'+(i+1):'')}));
   if(lines.some(l=>l.reference.length>80)){this.error.set('Shorten the reference to allow line numbers.');return}
