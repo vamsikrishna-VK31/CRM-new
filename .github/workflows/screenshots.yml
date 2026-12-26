@@ -1,0 +1,208 @@
+name: Shop screenshots
+on:
+  push:
+    branches: [preview/shop-screenshots]
+permissions:
+  contents: read
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: crm-ci-smoke
+      CRM_SMOKE_DISPOSABLE: '1'
+      CRM_SMOKE_ORIGIN: http://127.0.0.1:8080
+      CRM_SMOKE_INTEGRATION_SANDBOX: '1'
+      CRM_NOTIFICATION_SANDBOX_ENABLED: 'true'
+      CRM_PAYMENT_SANDBOX_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser runner
+        run: |
+          if ! command -v pdftotext >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y poppler-utils
+          fi
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Launch an isolated CRM workspace
+        run: |
+          password=$(openssl rand -hex 20)
+          jwt=$(openssl rand -hex 32)
+          key=$(openssl rand -base64 32)
+          printf '::add-mask::%s\n' "$password" "$jwt" "$key"
+          printf 'CRM_ADMIN_PASSWORD=%s\nCRM_JWT_SECRET=%s\nCRM_MFA_KEY=%s\n' "$password" "$jwt" "$key" >> "$GITHUB_ENV"
+          CRM_ADMIN_PASSWORD="$password" CRM_JWT_SECRET="$jwt" CRM_MFA_KEY="$key" docker compose up -d --build
+          for i in $(seq 1 75); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$CRM_SMOKE_ORIGIN/api/auth/authenticator")" = "401" ]; then exit 0; fi
+            sleep 2
+          done
+          echo "Disposable CRM stack did not become ready."
+          exit 1
+      - name: Exercise browser workflows
+        run: |
+          python - <<'PY'
+          #!/usr/bin/env python3
+          """Exercise a disposable, loopback-only CRM-New stack. Never run against business data."""
+          import base64
+          import hashlib
+          import hmac
+          import http.client
+          import json
+          import os
+          import re
+          import secrets
+          import struct
+          import subprocess
+          import time
+          import unicodedata
+          from urllib.parse import urlsplit
+          from datetime import datetime, timedelta, timezone
+          
+          from playwright.sync_api import expect, sync_playwright
+          
+          
+          class Fixture:
+              def __init__(self, origin):
+                  self.origin = origin
+                  address = urlsplit(origin)
+                  self.port = address.port
+                  self.bearer = None
+          
+              def request(self, path, payload=None, method=None, expected=200):
+                  # http.client deliberately does not follow redirects or use a proxy.
+                  with Connection(self.port) as request:
+                      headers = {"Content-Type": "application/json"}
+                      if self.bearer:
+                          headers["Authorization"] = "Bearer " + self.bearer
+                      request.request(method or ("POST" if payload is not None else "GET"), "/api" + path,
+                                      body=json.dumps(payload) if payload is not None else None, headers=headers)
+                      response = request.getresponse()
+                      data = response.read()
+                      if response.status != expected:
+                          raise AssertionError(f"{path} returned {response.status}; expected {expected}")
+                      return json.loads(data) if data and expected < 400 else None
+          
+              def login(self, username, password):
+                  self.bearer = self.request("/auth/login", {"username": username, "password": password})["token"]
+                  return self.bearer
+          
+          
+          class Connection(http.client.HTTPConnection):
+              def __init__(self, port):
+                  super().__init__("127.0.0.1", port, timeout=12)
+          
+              def __enter__(self):
+                  return self
+          
+              def __exit__(self, *_):
+                  self.close()
+          
+          
+          def sign_in(page, origin, username, password, code=None):
+              page.goto(origin + "/")
+              page.get_by_label("Username", exact=True).fill(username)
+              page.get_by_label("Password", exact=True).fill(password)
+              if code is not None:
+                  page.get_by_text("Use an authenticator code", exact=True).click()
+                  page.get_by_label("Authenticator code", exact=True).fill(code)
+              page.get_by_role("button", name="Sign in", exact=True).click()
+              expect(page.get_by_role("button", name="Sign out", exact=True)).to_be_visible()
+          
+          
+          def factor(key, step):
+              digest = hmac.new(base64.b32decode(key), struct.pack(">Q", step), hashlib.sha1).digest()
+              pos = digest[-1] & 15
+              return f"{(int.from_bytes(digest[pos:pos+4], 'big') & 0x7fffffff) % 1_000_000:06d}"
+          
+          
+          def main():
+              origin = os.environ.get("CRM_SMOKE_ORIGIN", "http://127.0.0.1:8080")
+              if os.environ.get("CRM_SMOKE_DISPOSABLE") != "1" or not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{2,5}", origin):
+                  raise SystemExit("Use only an isolated disposable stack on an explicit IPv4 loopback port.")
+              password = os.environ["CRM_ADMIN_PASSWORD"]
+              manager_password = secrets.token_urlsafe(24)
+              sales_password = secrets.token_urlsafe(24)
+              nonce = secrets.token_hex(5)
+              manager = "ci.manager." + nonce
+              sales = "ci.sales." + nonce
+              api = Fixture(origin)
+              admin = api.login("admin", password)
+              assert api.request("/orders", expected=200)["totalElements"] == 0, "Expected a fresh disposable database."
+              api.request("/admin/accounts", {"username": manager, "password": manager_password, "role": "MANAGER"}, expected=201)
+              api.request("/admin/accounts", {"username": sales, "password": sales_password, "role": "SALES_EXECUTIVE"}, expected=201)
+              buyer_name = "Synthetic CRM smoke buyer శ్రీ లక్ష్మి हिन्दी"
+              cust = api.request("/customers", {"name": buyer_name}, expected=201)["id"]
+              product = api.request("/products", {"name": "Synthetic fixture", "sku": "SMOKE-001", "unitPrice": 100,
+                  "unitCost": 40, "active": True, "taxRate": 18, "reorderLevel": 1, "category": "Fixtures", "brand": "Smoke"}, expected=201)["id"]
+              cfg = api.request("/orders/approval-policy")
+              api.request("/orders/approval-policy", {"version": cfg["version"], "escalationThreshold": 118,
+                  "separateDuties": True, "multiStage": True}, method="PUT")
+              api.login(sales, sales_password)
+              quote = api.request("/orders", {"customerId": cust, "warehouse": "MAIN",
+                  "lines": [{"productId": product, "quantity": 1}]}, expected=201)["order"]
+              ref = "View " + quote["reference"]
+              api.bearer = admin
+              api.request("/inventory/movements", {"productId": product, "warehouse": "MAIN", "direction": "IN",
+                  "quantity": 2, "reference": "CASH-SMOKE-STOCK"}, expected=201)
+              sale = api.request("/sales", {"customerId": cust, "productId": product, "warehouse": "MAIN",
+                  "quantity": 1, "reference": "CASH-SMOKE-SALE"}, expected=201)["id"]
+              invoice = api.request("/invoices", {"saleId": sale}, expected=201)
+              api.request(f"/sales/{sale}/payments", {"reference": "CASH-SMOKE-RECEIPT", "amount": 40,
+                  "method": "UPI"}, expected=400)
+          
+              with sync_playwright() as p:
+                  opts = {"headless": True}
+                  if os.environ.get("CRM_SMOKE_CHROMIUM"):
+                      opts["executable_path"] = os.environ["CRM_SMOKE_CHROMIUM"]
+                  browser = p.chromium.launch(**opts)
+                  errors = []
+                  def open_page(width, height, **rest):
+                      page = browser.new_page(viewport={"width": width, "height": height}, **rest)
+                      page.on("pageerror", lambda _: errors.append("Unhandled browser error"))
+                      page.set_default_timeout(15000)
+                      return page
+          
+                  api.bearer = admin
+                  for i,(name,price) in enumerate([("Basmati rice · 1 kg",145),("Toor dal · 1 kg",165),("Sunflower oil · 1 L",135),("Wheat flour · 5 kg",255),("Filter coffee · 200 g",180)]):
+                      pid=api.request("/products", {"name":name,"sku":"DEMO-"+str(i),"unitPrice":price,"unitCost":40,"active":True,"taxRate":0,"reorderLevel":1},expected=201)["id"]
+                      api.request(f"/admin/shop/listings/{pid}?visible=true",method="PUT")
+                  os.makedirs("shots",exist_ok=True)
+                  for width,name in [(390,"Demo Customer A"),(1280,"Demo Customer B")]:
+                      q=open_page(width,900)
+                      q.goto(origin+"/shop/index.html")
+                      for item in ["Basmati rice","Basmati rice","Sunflower oil" if width==390 else "Filter coffee"]:
+                          q.get_by_role("button",name="Add "+item).click()
+                      q.evaluate("window.scrollTo(0,0)")
+                      if width==390:q.screenshot(path="shots/mobile.png")
+                      q.get_by_label("Your name").fill(name)
+                      q.get_by_label("Phone number").fill("0000000000")
+                      q.evaluate("document.activeElement.blur();window.scrollTo(0,document.body.scrollHeight)")
+                      q.screenshot(path="shots/checkout.png" if width==390 else "shots/website.png",full_page=width>400)
+                      q.get_by_role("button",name="Place order").click()
+                      expect(q.locator("#receipt")).to_be_visible()
+                      if width==390:q.screenshot(path="shots/confirmation.png")
+                  page=open_page(1440,1120)
+                  sign_in(page,origin,"admin",password)
+                  page.get_by_role("link",name="Administration",exact=True).click()
+                  expect(page.get_by_text("Demo Customer A",exact=True)).to_be_visible()
+                  page.wait_for_timeout(600)
+                  page.screenshot(path="shots/admin.png")
+                  page.locator("shop-inbox section").screenshot(path="shots/orders.png")
+                  browser.close()
+          
+          main()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots/
+          retention-days: 1
+      - name: Stop and remove synthetic workspace
+        if: always()
+        run: |
+          CRM_ADMIN_PASSWORD="${CRM_ADMIN_PASSWORD:-unused-down-only}" CRM_JWT_SECRET="${CRM_JWT_SECRET:-unused-down-only}" docker compose down --volumes --remove-orphans
