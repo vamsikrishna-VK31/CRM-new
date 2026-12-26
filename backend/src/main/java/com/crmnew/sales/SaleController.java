@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.*;
 public class SaleController {
  private final SaleService service;
  public SaleController(SaleService service){this.service=service;}
+ @GetMapping(value="/sales",params="customerId") public Page<Sale> purchases(@RequestParam long customerId,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){return service.purchases(customerId,page,size);}
+ @PostMapping(value="/sales",params="basket=true") @ResponseStatus(HttpStatus.CREATED)
+ public List<Sale> checkout(@Valid @RequestBody SaleService.Basket basket,Principal p){return service.checkout(basket,p.getName());}
  @GetMapping("/sales") public Page<Sale> sales(@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){return service.list(page,size);}
  @GetMapping("/sales/allocation-options/{productId}")
  public SaleService.DirectOptions directOptions(@PathVariable long productId,@RequestParam String warehouse,
