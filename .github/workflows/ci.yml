@@ -88,6 +88,28 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress -DskipTests package
       - name: Restore synthetic data and restart the application
         run: bash ops/postgres-restore-smoke.sh backend/target/crm-new-0.1.0-SNAPSHOT.jar
+      - name: Check out the exact pull request base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: upgrade-base
+          persist-credentials: false
+      - name: Package the base version
+        if: github.event_name == 'pull_request'
+        working-directory: upgrade-base/backend
+        run: mvn --batch-mode --no-transfer-progress -DskipTests package
+      - name: Upgrade populated base data and verify restore
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          base_jars=(upgrade-base/backend/target/crm-new-*.jar)
+          if (( ${#base_jars[@]} != 1 )); then
+            echo "Expected exactly one base application JAR" >&2
+            exit 1
+          fi
+          bash ops/postgres-restore-smoke.sh backend/target/crm-new-0.1.0-SNAPSHOT.jar "${base_jars[0]}"
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
