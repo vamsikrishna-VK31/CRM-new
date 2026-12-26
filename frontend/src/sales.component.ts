@@ -9,11 +9,19 @@ import {AllocationLine,DeliveryAllocation,OrderDeliveryAllocationsComponent} fro
 type Buyer={id:number,name:string,phone?:string};
 type Item={id:number,name:string,sku:string,unitPrice:number,taxRate:number,active:boolean,stockQuantity:number};
 type Row={productId:number,label:string,quantity:number,warehouse:string,allocations:{identityId:number,quantity:number}[]};
-type Sale={id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;credited?:number;postedAt:string};
+type Sale={unitPrice:number;id:number;reference:string;customerId:number;productId:number;warehouse:string;quantity:number;subtotal:number;tax:number;total:number;paid:number;credited?:number;postedAt:string};
 type Payment={id:number;saleId:number;reference:string;amount:number;method:string;recordedAt:string};
 type Page<T>={content:T[];totalElements:number};
 @Component({selector:'crm-sales',imports:[FormsModule,CurrencyPipe,DatePipe,MatButtonModule,A11yModule,OrderDeliveryAllocationsComponent],template:`
 <article class="panel">
+@if(!payments&&receipt();as bill){
+ <section class="table-toolbar" aria-label="Last sale">
+  <div role="status"><strong>Sale saved · {{bill.reference}}</strong>
+  <p>{{bill.customer}} · {{bill.units}} units · {{bill.total/100|currency:'INR'}}</p></div>
+  <button mat-flat-button type="button" (click)="printSale()">Print customer receipt</button>
+  <button mat-button type="button" (click)="receipt.set(null)">Dismiss</button>
+ </section>
+}
 @if(!payments&&canPost){
 <label>Purchase history<select [ngModel]="filterId" (ngModelChange)="history($event)">
 <option [ngValue]="null">All customers</option>
@@ -113,18 +121,69 @@ export class SalesComponent implements OnChanges,OnDestroy {
   this.basket.push({productId:i.id,label:i.name+' · '+i.sku,quantity:this.quantity,warehouse:this.warehouse.trim(),allocations:a.map(({identityId,quantity})=>({identityId,quantity}))});
   this.productId=null;this.quantity=1;this.updateAllocationLines();
  }
+ readonly receipt=signal<{customer:string;reference:string;units:number;total:number;lines:(Sale & {label:string})[]}|null>(null);
+ printSale(){
+  const bill=this.receipt();
+  if(!bill)return;
+  const tab=window.open('','_blank');
+  if(!tab){this.error.set('Allow pop-ups to print the saved sale.');return}
+  tab.opener=null;
+  const doc=tab.document;
+  doc.title='Sale '+bill.reference;
+  const append=(parent:HTMLElement,tag:string,value='')=>{
+   const node=doc.createElement(tag);node.textContent=value;parent.append(node);return node;
+  };
+  append(doc.head,'style',`
+   body{max-width:720px;margin:auto;padding:20px;font:14px/1.45 system-ui;color:#121c22;overflow-wrap:anywhere}
+   h1{font-size:22px}p{margin:5px 0}
+   table{width:100%;border-collapse:collapse;margin:1em 0;font-variant-numeric:tabular-nums}
+   th,td{border-bottom:1px solid #ccc;text-align:right;vertical-align:top;padding:8px 3px}
+   th:first-child,td:first-child{text-align:left;width:36%}small{display:block}
+   tr,section{break-inside:avoid}section{text-align:right}button{padding:10px 20px;float:right}
+   @media(max-width:420px){body{font-size:11px;padding:6px}}
+   @media print{button{display:none}body{padding:0;font-size:10pt}thead{display:table-header-group}}
+   @media print and (max-width:90mm){body{font-size:8pt}td,th{padding:4px 1px}}
+  `);
+  const money=(n:number)=>n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const rows=bill.lines;
+  const sum=(key:'subtotal'|'tax')=>rows.reduce((n,l)=>n+Math.round(l[key]*100),0)/100;
+  append(doc.body,'button','Print / Save PDF').onclick=()=>tab.print();
+  append(doc.body,'h1','Sales receipt');
+  append(doc.body,'p',bill.reference+' · '+new Date(rows[0].postedAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST');
+  append(doc.body,'p','Customer: '+bill.customer);
+  const table=append(doc.body,'table'),header=append(append(table,'thead'),'tr');
+  for(const title of ['Item','Qty','Rate','Tax','Amount'])append(header,'th',title);
+  const body=append(table,'tbody');
+  for(const line of rows){
+   const tr=append(body,'tr');
+   append(append(tr,'td',line.label),'small',line.reference);
+   for(const value of [String(line.quantity),money(line.unitPrice),money(line.tax),money(line.total)])append(tr,'td',value);
+  }
+  const summary=append(doc.body,'section');
+  append(summary,'p',bill.units+' units · Subtotal ₹'+money(sum('subtotal')));
+  append(summary,'p','Tax ₹'+money(sum('tax')));
+  append(summary,'h2','Total ₹'+money(bill.total/100));
+  append(doc.body,'small','Sale summary only. Payments are recorded separately.');
+  tab.focus();
+  tab.requestAnimationFrame(()=>tab.print());
+ }
  checkout(){
   if(!this.reference.trim()){this.error.set("Enter a unique sale reference.");return}if(this.busy()||!this.customerId||!this.basket.length||this.productId||!this.reference.trim())return;
   const customerId=this.customerId;
   const lines=this.basket.map(({label,...row},i)=>({...row,customerId,reference:this.reference.trim()+(this.basket.length>1?'-'+(i+1):'')}));
   if(lines.some(l=>l.reference.length>80)){this.error.set('Shorten the reference to allow line numbers.');return}
   this.busy.set(true);this.error.set('');
-  this.write=this.http.post('/api/sales?basket=true',{lines},{headers:this.headers()}).subscribe({
-   next:()=>{this.busy.set(false);this.editing.set(false);this.basket=[];this.history(customerId);this.items.set([]);this.choices<Item>('products',this.items)},
+  const reference=this.reference.trim(),customer=String(this.customerName(customerId));
+  const labels=new Map(this.basket.map(row=>[row.productId,row.label]));
+  this.write=this.http.post<Sale[]>('/api/sales?basket=true',{lines},{headers:this.headers()}).subscribe({
+   next:posted=>{
+    this.receipt.set({reference,customer,lines:posted.map(row=>({...row,label:labels.get(row.productId)??String(row.productId)})),
+      units:posted.reduce((n,row)=>n+row.quantity,0),total:posted.reduce((n,row)=>n+Math.round(row.total*100),0)});
+    this.busy.set(false);this.editing.set(false);this.basket=[];this.history(customerId);this.items.set([]);this.choices<Item>('products',this.items)},
    error:e=>{this.busy.set(false);this.error.set(e.error?.detail||'Check stock and the sale reference before retrying.')}
   });
  }
- ngOnChanges(){
+ ngOnChanges(){this.receipt.set(null);
  this.lookups.unsubscribe();this.lookups=new Subscription();this.buyers.set([]);this.items.set([]);this.filterId=null;
  if(!this.payments&&this.canPost){this.choices<Buyer>('customers',this.buyers);this.choices<Item>('products',this.items)}
  this.page.set(0);this.editing.set(false);this.load()}
