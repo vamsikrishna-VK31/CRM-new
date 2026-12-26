@@ -133,8 +133,8 @@ def main():
             shopper.get_by_label("Phone number").fill("9999999999")
             shopper.get_by_role("button", name="Place order").click()
             expect(shopper.locator("#receipt")).to_be_visible()
-            ref = shopper.locator("#reference").inner_text()
-            saved = next(o for o in api.request("/admin/shop/orders") if o["id"] == ref)
+            shop_ref = shopper.locator("#reference").inner_text()
+            saved = next(o for o in api.request("/admin/shop/orders") if o["id"] == shop_ref)
             assert saved["customerName"] == f"Shopper {width}"
             assert json.loads(saved["snapshot"])[0]["quantity"] == 2
             shopper.close()
