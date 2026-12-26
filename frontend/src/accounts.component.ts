@@ -26,7 +26,7 @@ interface AccountPage { content: Account[]; totalPages: number; }
       @if(rolesError()){<p role="alert" class="error">{{rolesError()}}</p>}
       <article class="panel">
         <h2>Create an account</h2>
-        <p class="hint">Set an initial password and choose the minimum access the user needs. The bootstrap admin is managed by deployment settings.</p>
+        <p class="hint">Use a username without spaces, such as priya.store, and a password of at least 12 characters (maximum 72 UTF-8 bytes). Choose Inventory Manager for purchases or Sales Executive for customer sales. The bootstrap admin is managed by deployment settings.</p>
         <form (ngSubmit)="create()">
           <div class="settings-fields">
             <label>Username <input name="accountUsername" [(ngModel)]="name" required minlength="3" maxlength="80" autocomplete="off"></label>
@@ -167,6 +167,16 @@ export class AccountsComponent {
   move(by:number):void { this.page.update(n=>Math.max(0,n+by));this.load(); }
   create():void{
     if(this.saving())return;
+    this.status.set('');
+    if(!/^[a-zA-Z0-9_.@-]{3,80}$/.test(this.name.trim())){
+      this.error.set('Username must contain 3–80 letters, numbers, dots, underscores, @ or hyphens. Do not use spaces.');return;
+    }
+    if(!this.password?.trim()||this.password.length<12||this.password.includes('\0')){
+      this.error.set('Initial password must contain at least 12 characters.');return;
+    }
+    if(new TextEncoder().encode(this.password).length>72){
+      this.error.set('Initial password exceeds 72 UTF-8 bytes. Shorten it.');return;
+    }
     const assignment=this.roleAssignment(this.access);
     if(!assignment){this.error.set('Select an available role.');return;}
     const data={username:this.name.trim(),password:this.password,...assignment};

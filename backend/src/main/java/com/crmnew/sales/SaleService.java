@@ -31,6 +31,18 @@ public class SaleService {
  public SaleService(SaleRepository sales,PaymentRepository payments,ProductRepository products,ContactRepository contacts,CatalogService catalog,StockTrackingService tracking){this.sales=sales;this.payments=payments;this.products=products;this.contacts=contacts;this.catalog=catalog;this.tracking=tracking;}
  private Pageable page(int page,int size){if(page<0||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);return PageRequest.of(page,size,Sort.by("id").descending());}
  private BigDecimal money(BigDecimal n){BigDecimal rounded=n.setScale(2,RoundingMode.HALF_UP);if(rounded.precision()>19)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Amount too large");return rounded;}
+ @Transactional(readOnly=true) public Page<Sale> purchases(long customerId,int page,int size){
+  return sales.findByCustomerId(customerId,page(page,size));
+ }
+ public record Basket(@NotEmpty @Size(max=50) List<@Valid @NotNull SaleInput> lines){}
+ @Transactional public List<Sale> checkout(Basket basket,String actor){
+  var lines=basket.lines();
+  if(lines.stream().map(SaleInput::customerId).distinct().count()!=1)
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose one customer per purchase.");
+  var posted=new java.util.ArrayList<Sale>();
+  for(var line:lines)posted.add(post(line,actor));
+  return posted;
+ }
  @Transactional public Sale post(SaleInput input,String actor){
   var selections=input.allocations();
   if(selections==null||selections.isEmpty())return postWithDiscount(input,BigDecimal.ZERO,null,List.of(),actor).sale();
