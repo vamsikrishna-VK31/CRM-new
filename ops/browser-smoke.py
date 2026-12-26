@@ -421,6 +421,15 @@ def main():
         expect(modal).to_have_count(0)
         expect(last.get_by_role("cell",name="Basket rice",exact=True)).to_have_count(2)
         expect(last.get_by_role("cell",name="Basket buyer",exact=True)).to_have_count(2)
+        with last.expect_popup() as receipt_tab:
+            last.get_by_role("button", name="Print customer receipt").click()
+        receipt=receipt_tab.value
+        expect(receipt.locator("tbody tr")).to_have_count(2)
+        expect(receipt.locator("body")).to_contain_text("Customer: Basket buyer")
+        expect(receipt.locator("h2")).to_have_text("Total ₹60.00")
+        expect(receipt.locator("tbody tr td:nth-child(2)")).to_have_text(["1","2"])
+        assert receipt.pdf(format="A4").startswith(b"%PDF")
+        receipt.close()
         last.get_by_role("link",name="Administration",exact=True).click()
         last.locator('input[name="accountUsername"]').fill("shop.staff")
         pw=last.locator('input[name="initialPassword"]')
