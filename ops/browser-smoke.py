@@ -404,6 +404,23 @@ def main():
             expect(payment.get_by_role("cell", name="Duplicate ignored", exact=True)).to_be_visible()
             assert api.request("/admin/notification-sandbox")["messages"]
             assert api.request("/admin/payment-sandbox")["runs"]
+        one = api.request("/products", {"name":"Basket rice","sku":"CART1","unitPrice":20,"unitCost":12,"taxRate":0,"active":True,"reorderLevel":0}, expected=201)["id"]
+        api.request("/inventory/movements", {"productId":one,"warehouse":"MAIN","direction":"IN","quantity":6,"reference":"Basket-stock"},expected=201)
+        last.get_by_role("link", name="Sales", exact=True).click()
+        last.get_by_role("button", name="Post sale", exact=True).click()
+        modal=last.get_by_role("dialog", name="Record transaction")
+        modal.get_by_label("Customer name", exact=True).fill("Basket buyer")
+        modal.get_by_role("button", name="Add customer", exact=True).click()
+        chooser=modal.locator('select[name="productId"]')
+        for qty in (1,2):
+            expect(chooser.locator("option").filter(has_text="CART1")).to_have_count(1)
+            chooser.select_option(value=chooser.locator("option").filter(has_text="CART1").get_attribute("value"))
+            modal.get_by_label("Quantity",exact=True).fill(str(qty))
+            modal.get_by_role("button",name="Add to list").click()
+        modal.get_by_role("button",name="Confirm transaction").click()
+        expect(modal).to_have_count(0)
+        expect(last.get_by_role("cell",name="Basket rice",exact=True)).to_have_count(2)
+        expect(last.get_by_role("cell",name="Basket buyer",exact=True)).to_have_count(2)
         assert not errors, errors
         browser.close()
     print("Synthetic browser smoke passed: mobile permissions, keyboard navigation, quotation reviews, analytics,"
